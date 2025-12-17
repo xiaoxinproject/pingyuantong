@@ -505,6 +505,16 @@ class JwxtService {
     }
   }
 
+  /// 清除会话（用于账号切换）
+  /// 完全清除所有登录状态和缓存，不发送登出请求
+  void clearSession() {
+    _isLoggedIn = false;
+    _currentUser = null;
+    _cachedScode = null;
+    _cachedSxh = null;
+    _cookieJar.deleteAll();
+  }
+
   /// 获取课程表
   ///
   /// [xnxq] 学年学期，格式如 "2024-2025-1"，为空则获取当前学期
@@ -666,11 +676,38 @@ class JwxtService {
             continue;
           }
 
-          // 按分隔线分割多门课程 (---------------------- 或 --------- 等)
-          // 分隔线前后可能有 <br> 标签
-          final courseBlocks = courseHtml.split(
+          // 按分隔线或连续的<br>标签分割多门课程
+          // 1. 标准分隔线: ---------------------- 或 ---------
+          // 2. 多个<br>: <br/><br/> 或 <br><br> (通常表示不同的课程安排)
+          final courseBlocks = <String>[];
+
+          // 先按分隔线分割
+          final lineSeparated = courseHtml.split(
             RegExp(r'<br\s*/?>?\s*-{5,}\s*<br\s*/?>?|-{10,}'),
           );
+
+          // 然后对每个块,检查是否有多个课程安排(通过连续的<br>和重复的<font>标签判断)
+          for (final block in lineSeparated) {
+            final trimmed = block.trim();
+            if (trimmed.isEmpty || trimmed == '<br>' || trimmed == '<br/>') {
+              continue;
+            }
+
+            // 如果一个块中有多个周次信息(多个title='周次'的font标签),说明是多个课程安排
+            final weekFontCount = RegExp(
+              r'''<font[^>]*title=["']周次[^"']*["'][^>]*>''',
+              caseSensitive: false,
+            ).allMatches(trimmed).length;
+
+            if (weekFontCount > 1) {
+              // 有多个课程安排,尝试更细致的分割
+              // 按课程名+周次+教室的模式分割
+              final subBlocks = _splitMultipleCourseArrangements(trimmed);
+              courseBlocks.addAll(subBlocks);
+            } else {
+              courseBlocks.add(trimmed);
+            }
+          }
 
           for (final block in courseBlocks) {
             final trimmedBlock = block.trim();
@@ -682,7 +719,7 @@ class JwxtService {
             }
 
             final course = _parseCourseFromDiv(
-              block,
+              trimmedBlock,
               weekday,
               startSection,
               endSection,
@@ -691,7 +728,7 @@ class JwxtService {
             if (course != null) {
               courses.add(course);
               print(
-                '  添加课程: ${course.name} | 教师=${course.teacher ?? "无"} | 周$weekday | 第$startSection-$endSection节 | 周次=${course.weeks}',
+                '  添加课程: ${course.name} | 教师=${course.teacher ?? "无"} | 周$weekday | 第$startSection-$endSection节 | 周次=${course.weeks} | 教室=${course.location ?? "无"}',
               );
             }
           }
@@ -712,6 +749,102 @@ class JwxtService {
       currentWeek: _extractCurrentWeek(html),
       courses: mergedCourses,
     );
+  }
+
+  /// 分割单元格中的多个课程安排
+  ///
+  /// 当同一课程在不同周次有不同教室时,会在一个div中包含多个课程安排
+  /// 例如: 课程名<br/>周次1<br/>教室A<br/>周次2<br/>教室B
+  /// 或: 课程名<br/>教师<br/>周次1<br/>教室A<br/>周次2<br/>教室B
+  List<String> _splitMultipleCourseArrangements(String html) {
+    final arrangements = <String>[];
+
+    // 提取课程名(在第一个<br或<font之前)
+    String courseName = '';
+    final nameMatch = RegExp(r'^([^<]+)').firstMatch(html.trim());
+    if (nameMatch != null) {
+      courseName = nameMatch.group(1)?.replaceAll('&nbsp;', '').trim() ?? '';
+    }
+
+    if (courseName.isEmpty) {
+      return [html]; // 无法提取课程名,返回原始HTML
+    }
+
+    // 查找所有的font标签及其位置
+    final fontPattern = RegExp(
+      r'''<font[^>]*title=["']([^"']+)["'][^>]*>([^<]+)</font>''',
+      caseSensitive: false,
+    );
+
+    final matches = fontPattern.allMatches(html).toList();
+
+    if (matches.length < 2) {
+      return [html]; // 只有一个或没有font标签,不需要分割
+    }
+
+    // 分析font标签序列,识别课程安排的边界
+    // 一个完整的课程安排通常是: [教师(可选)] + 周次 + 教室
+    final fontInfos = <Map<String, dynamic>>[];
+
+    for (final match in matches) {
+      final title = match.group(1)?.toLowerCase() ?? '';
+      final content = match.group(2)?.trim() ?? '';
+
+      String type = 'other';
+      if (title.contains('周次')) {
+        type = 'week';
+      } else if (title.contains('教师')) {
+        type = 'teacher';
+      } else if (title.contains('教室')) {
+        type = 'location';
+      }
+
+      fontInfos.add({
+        'type': type,
+        'title': title,
+        'content': content,
+        'match': match,
+      });
+    }
+
+    // 根据周次信息分割课程安排
+    // 每个"周次"标记着一个新的课程安排的开始
+    var currentArrangement = '';
+    bool hasWeek = false;
+
+    for (int i = 0; i < fontInfos.length; i++) {
+      final info = fontInfos[i];
+      final type = info['type'] as String;
+      final content = info['content'] as String;
+      final title = info['title'] as String;
+
+      if (type == 'week') {
+        // 遇到新的周次信息
+        if (hasWeek && currentArrangement.isNotEmpty) {
+          // 保存之前的安排
+          arrangements.add('$courseName$currentArrangement');
+          currentArrangement = '';
+        }
+        hasWeek = true;
+        currentArrangement += '<br/><font title="$title">$content</font>';
+      } else if (type == 'teacher' || type == 'location') {
+        // 教师或教室信息
+        currentArrangement += '<br/><font title="$title">$content</font>';
+      }
+    }
+
+    // 保存最后一个安排
+    if (hasWeek && currentArrangement.isNotEmpty) {
+      arrangements.add('$courseName$currentArrangement');
+    }
+
+    // 如果没有成功分割出多个安排,返回原始HTML
+    if (arrangements.length <= 1) {
+      return [html];
+    }
+
+    print('    分割课程安排: ${arrangements.length}个 (课程: $courseName)');
+    return arrangements;
   }
 
   /// 从课程 div 中解析课程信息
@@ -804,16 +937,17 @@ class JwxtService {
   /// 合并相同课程
   ///
   /// 同一课程在同一时间段但不同周次的记录会被合并
-  /// 例如：同一门课在周二3-4节，但分成多个周次记录，会被合并为一条
+  /// 但如果教室或教师不同,则保持独立记录
   List<Course> _mergeCourses(List<Course> courses) {
     if (courses.isEmpty) return courses;
 
-    // 按课程名、星期、节次分组
+    // 按课程名、星期、节次、教师、教室分组(更精确的分组)
     final Map<String, List<Course>> grouped = {};
 
     for (final course in courses) {
+      // 包含教师和教室信息的key,确保不同教室/教师的课程不会被错误合并
       final key =
-          '${course.name}_${course.weekday}_${course.startSection}_${course.endSection}';
+          '${course.name}_${course.weekday}_${course.startSection}_${course.endSection}_${course.teacher ?? ""}_${course.location ?? ""}';
       grouped.putIfAbsent(key, () => []).add(course);
     }
 
@@ -825,31 +959,50 @@ class JwxtService {
       if (group.length == 1) {
         mergedCourses.add(group.first);
       } else {
-        // 合并周次
+        // 检查周次是否有重叠
         final allWeeks = <int>{};
+        bool hasOverlap = false;
+
         for (final course in group) {
-          allWeeks.addAll(course.weeks);
+          for (final week in course.weeks) {
+            if (allWeeks.contains(week)) {
+              hasOverlap = true;
+              break;
+            }
+            allWeeks.add(week);
+          }
+          if (hasOverlap) break;
         }
-        final sortedWeeks = allWeeks.toList()..sort();
 
-        // 使用第一个课程的其他信息，合并周次
-        final first = group.first;
-        mergedCourses.add(
-          Course(
-            name: first.name,
-            teacher: first.teacher,
-            location: first.location,
-            weekday: first.weekday,
-            startSection: first.startSection,
-            endSection: first.endSection,
-            weeks: sortedWeeks,
-          ),
-        );
+        if (hasOverlap) {
+          // 有周次重叠,说明可能是错误的重复数据,保留第一个
+          print(
+            '  警告: 发现重复课程数据: ${group.first.name} | 周${group.first.weekday} | '
+            '第${group.first.startSection}-${group.first.endSection}节 | 保留第一条',
+          );
+          mergedCourses.add(group.first);
+        } else {
+          // 无重叠,合并周次(这种情况实际应该很少见,因为key已经包含教室教师信息)
+          final sortedWeeks = allWeeks.toList()..sort();
+          final first = group.first;
 
-        print(
-          '  合并课程: ${first.name} | 周${first.weekday} | 第${first.startSection}-${first.endSection}节 | '
-          '${group.length}条记录 -> 周次=${sortedWeeks}',
-        );
+          mergedCourses.add(
+            Course(
+              name: first.name,
+              teacher: first.teacher,
+              location: first.location,
+              weekday: first.weekday,
+              startSection: first.startSection,
+              endSection: first.endSection,
+              weeks: sortedWeeks,
+            ),
+          );
+
+          print(
+            '  合并课程: ${first.name} | 周${first.weekday} | 第${first.startSection}-${first.endSection}节 | '
+            '${group.length}条记录 -> 周次=${sortedWeeks}',
+          );
+        }
       }
     }
 

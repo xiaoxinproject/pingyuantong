@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../models/account.dart';
 import '../services/account_manager.dart';
+import '../services/auth_storage.dart';
 import 'xxt_sign_accounts_screen.dart';
 
 /// 账号管理页面
@@ -286,11 +287,30 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '学号: ${account.username}',
+                          account.username.isEmpty
+                              ? '本地账号 · 仅学习通功能'
+                              : '学号: ${account.username}',
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
+                            color: account.username.isEmpty
+                                ? colorScheme.tertiary
+                                : colorScheme.onSurfaceVariant,
+                            fontWeight: account.username.isEmpty
+                                ? FontWeight.w500
+                                : null,
                           ),
                         ),
+                        if (account.username.isEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            '可在编辑中添加教务系统账号',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant.withValues(
+                                alpha: 0.7,
+                              ),
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -471,6 +491,10 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
         title: '编辑账号',
         account: account,
         onSave: (username, password, displayName, xuexitong) async {
+          // 如果是本地用户(原账号为空),且填写了教务系统账号密码,则清除skipJwxtLogin标志
+          final isLocalUser = account.username.isEmpty;
+          final hasJwxtCredentials = username.isNotEmpty && password.isNotEmpty;
+
           final updated = account.copyWith(
             username: username,
             password: password,
@@ -478,15 +502,59 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
             xuexitong: xuexitong,
           );
           await _accountManager.updateAccount(updated);
+
+          // 如果本地用户添加了教务系统账号,清除跳过登录标志
+          if (isLocalUser && hasJwxtCredentials) {
+            await AuthStorage.setSkipJwxtLogin(false);
+          }
+
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('账号更新成功'),
+              SnackBar(
+                content: Text(
+                  isLocalUser && hasJwxtCredentials
+                      ? '账号更新成功,已启用教务系统功能'
+                      : '账号更新成功',
+                ),
                 behavior: SnackBarBehavior.floating,
               ),
             );
+
+            // 如果修改的是当前活跃账号且添加了教务系统账号,提示用户重新登录
+            if (account.isActive && isLocalUser && hasJwxtCredentials) {
+              _showReloginPrompt();
+            }
           }
         },
+      ),
+    );
+  }
+
+  /// 提示用户重新登录
+  void _showReloginPrompt() {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: Icon(Icons.info_outline, color: colorScheme.primary, size: 32),
+        title: const Text('需要重新登录'),
+        content: const Text('您已添加教务系统账号,需要重新登录以启用完整功能。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('稍后'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(context); // 关闭对话框
+              if (widget.onAccountSwitch != null) {
+                widget.onAccountSwitch!(); // 触发重新登录
+              }
+            },
+            child: const Text('立即登录'),
+          ),
+        ],
       ),
     );
   }
