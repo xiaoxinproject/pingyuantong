@@ -61,7 +61,7 @@ dependencies:
   google_mlkit_text_recognition: ^0.15.0
 
   # Material You 动态取色
-  dynamic_color: ^1.7.0
+  dynamic_color: 1.8.1
 
   # 定位服务
   geolocator: ^13.0.2
