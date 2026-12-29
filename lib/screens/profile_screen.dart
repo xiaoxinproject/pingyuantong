@@ -837,46 +837,6 @@ class _ProfileScreenState extends State<ProfileScreen>
             ),
             const SizedBox(height: 24),
             // 反馈方式选项
-            // 邮件反馈
-            _buildFeedbackOption(
-              theme,
-              colorScheme,
-              '发送邮件',
-              'skkk@skkk.uno',
-              Icons.email_outlined,
-              colorScheme.primary,
-              () async {
-                Navigator.pop(context);
-                // 使用手动构建的 mailto URL，避免编码问题
-                final emailUrl =
-                    'mailto:skkk@skkk.uno?subject=${Uri.encodeComponent('萍苑通 - 问题反馈')}';
-                final uri = Uri.parse(emailUrl);
-                try {
-                  final launched = await launchUrl(
-                    uri,
-                    mode: LaunchMode.externalApplication,
-                  );
-                  if (!launched && mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('无法打开邮件应用'),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                  }
-                } catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('无法打开邮件应用'),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                  }
-                }
-              },
-            ),
-            const SizedBox(height: 12),
             // GitHub Issue
             _buildFeedbackOption(
               theme,
@@ -1347,23 +1307,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            // Buy me a Coffee
-            SizedBox(
-              width: double.infinity,
-              child: _buildSupportOption(
-                theme,
-                colorScheme,
-                'Buy me a Coffee',
-                const Color(0xFFFFDD00),
-                Icons.coffee_rounded,
-                () {
-                  Navigator.pop(context);
-                  _launchUrl('https://buymeacoffee.com/skkk');
-                },
-                isWide: true,
-              ),
-            ),
             const SizedBox(height: 20),
             Text(
               '感谢您的支持！',
@@ -1719,7 +1662,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                             '• 应用内反馈\n'
                             '• GitHub Issues：https://github.com/xiaoxinproject/pingyuantong/issues\n\n'
                             '我们会在收到您的反馈后尽快回复。\n\n'
-                            '最后更新：2025年12月17日',
+                            '最后更新：2026年12月29日',
                       ),
                       const SizedBox(height: 24),
                     ],
