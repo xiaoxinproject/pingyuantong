@@ -1,172 +1,52 @@
-# 伊卡洛斯 (Icarus)
+# 萍苑通
 
-<p align="center">
-  <img src="Icarus.png" width="128" height="128" alt="Icarus Logo">
-</p>
+萍乡学院校园服务应用：课表、成绩、考试安排查询，Material 3 Expressive 设计。
 
-<p align="center">
-  <strong>一款使用 Material 3 Design 设计的校园服务聚合应用</strong>
-</p>
+基于开源项目 [Icarus（伊卡洛斯）](https://github.com/OpenBond-Project/Icarus)（MIT 许可证，原作者 SKKK，原版对接湖南科技职业学院强智教务系统）适配萍乡学院教务系统。UI 与功能结构沿用原项目，教务服务层（`lib/services/jwxt_service.dart`）已重写为萍乡学院超星教务版，公开 API 与原版保持一致。
 
-<p align="center">
-  <a href="#功能特性">功能特性</a> •
-  <a href="#截图预览">截图预览</a> •
-  <a href="#快速开始">快速开始</a> •
-  <a href="#技术栈">技术栈</a> •
-  <a href="#许可证">许可证</a>
-</p>
-如有其他学校适配请求，请发送邮件至 skkk@skkk.uno联系。
+> 校训：厚德至善，励学笃行。
 
----
+## 功能
 
-## 功能特性
+- **首页**：今日课程、天气信息、快捷操作
+- **课程表**：周视图、周次切换、课程详情、学期切换
+- **成绩单**：按学期查看成绩、GPA 与学分统计
+- **考试安排**：服务层已提供 `getExams()`（教务排考后可用）
+- **个人中心**：学籍信息、主题设置（Material You 动态取色）、课程提醒、桌面小组件
+- **学习通**：作业与签到相关功能沿用原项目
 
-### 🏠 首页
-- **今日课程** - 一目了然查看当天课程安排
-- **天气信息** - 实时天气和未来预报
-- **快捷操作** - 常用功能一键直达
+## 萍乡学院教务适配说明
 
-### 📅 课程表
-- **周视图** - 完整周课程表展示
-- **课程详情** - 点击查看课程详细信息
-- **周次切换** - 快速切换不同周次
-- **课程颜色** - Material 3 风格配色区分不同课程
+教务系统为超星系统，入口 https://jw.pxu.edu.cn/admin/login ：
 
-### 📊 成绩单
-- **学期成绩** - 按学期查看所有课程成绩
-- **成绩统计** - GPA、学分等统计信息
-- **成绩详情** - 包含平时分、考试分等详细信息
+| 功能 | 接口 |
+| --- | --- |
+| 登录 | GET `/admin/login` 取 cookie 与 RSA 公钥（页面 JS 中 base64 DER，1024 bit）；POST 同地址，表单 `username` / RSA PKCS#1 v1.5 加密的 `password` / `jcaptchaCode`。验证码只在登录失败后需要，图片在 `/codegen/getCode`，自动登录会先空验证码尝试，失败后 OCR 识别重试，仍失败转手动输入 |
+| 课表 | GET `/admin/xsd/pkgl/xskb/queryKbForXsd` 解析隐藏域 `xhid`/`xqdm`/`xnxq` 与姓名、学期选项；GET `/admin/xsd/pkgl/xskb/sdpkkbList` 返回 JSON，每门课占连续两小节（每小节一行），服务层合并为起止节次，周次取 `zcstr` |
+| 成绩 | POST `/admin/xsd/xsdcjcx/xsdQueryXscjList?fxbz=0&gridtype=jqgrid`，分页拉取后按学期分组 |
+| 考试 | POST `/admin/xsd/kcapcx/ajaxListxskc?sfxsd=1&gridtype=jqgrid` |
 
-### 👤 个人中心
-- **学籍信息** - 查看个人学籍卡片
-- **主题设置** - 支持 Material You 动态取色
-- **课程提醒** - 自定义上课通知
-- **桌面小组件** - 快速查看今日课程
+会话过期时自动重新登录后重试一次。账号密码仅保存在本机（沿用原项目的本地存储方式），请求直连学校教务系统，不经过第三方服务器。
 
 ## 快速开始
 
-### 环境要求
-
-- Flutter SDK >= 3.9.2
-- Dart SDK >= 3.9.2
-- Android SDK (Android 开发)
-- Xcode (iOS 开发，仅 macOS)
-
-### 安装步骤
-
-1. **克隆仓库**
-   ```bash
-   git clone https://github.com/Kou-JunHao/Icarus.git
-   cd Icarus
-   ```
-
-2. **安装依赖**
-   ```bash
-   flutter pub get
-   ```
-
-3. **运行应用**
-   ```bash
-   # Android
-   flutter run -d android
-   
-   # iOS
-   flutter run -d ios
-   ```
-
-### 构建发布版本
+环境要求：Flutter SDK >= 3.9.2、Dart SDK >= 3.9.2、Android SDK（Android 开发）/ Xcode（iOS 开发，仅 macOS）。
 
 ```bash
-# Android APK
+flutter pub get
+flutter run -d android   # 或 -d ios
 flutter build apk --release
-
-# Android App Bundle
-flutter build appbundle --release
-
-# iOS
-flutter build ios --release
 ```
 
-## 技术栈
+## 已知事项
 
-- **框架**: Flutter 3.9+
-- **设计**: Material 3 / Material You
-- **状态管理**: Provider + ChangeNotifier
-- **网络请求**: Dio
-- **本地存储**: SharedPreferences
-- **OCR**: Google ML Kit
-- **动态取色**: dynamic_color
-- **本地通知**: flutter_local_notifications
-- **桌面小组件**: home_widget
+- 成绩接口服务端固定每页返回 10 条，实测翻页参数不生效，成绩超过 10 条时目前只能取到前 10 条（已做去重防重复），待找到正确翻页方式后补全。
 
-## 项目结构
-
-```
-lib/
-├── main.dart              # 应用入口
-├── models/                # 数据模型
-│   ├── course.dart        # 课程模型
-│   ├── grade.dart         # 成绩模型
-│   ├── user.dart          # 用户模型
-│   └── weather.dart       # 天气模型
-├── screens/               # 页面
-│   ├── home_screen.dart   # 首页
-│   ├── schedule_screen.dart # 课程表
-│   ├── grades_screen.dart # 成绩单
-│   ├── profile_screen.dart # 个人中心
-│   └── login_screen.dart  # 登录页
-├── services/              # 服务层
-│   ├── jwxt_service.dart  # 教务系统服务
-│   ├── weather_service.dart # 天气服务
-│   ├── data_manager.dart  # 数据管理
-│   └── notification_service.dart # 通知服务
-└── utils/                 # 工具类
-```
-
-## 文档
-
-更多技术文档请查看 [docs](./docs/) 目录：
-
-- [登录逻辑分析](./docs/LOGIN_LOGIC.md) - 强智教务系统登录流程详解
-
-## 反馈与贡献
-
-如果你有任何问题或建议，欢迎：
-
-- 📧 发送邮件至 [skkk@skkk.uno](mailto:skkk@skkk.uno)
-- 🐛 提交 [Issue](https://github.com/Kou-JunHao/Icarus/issues)
-- 🔀 提交 Pull Request
+- 包名 / applicationId 暂保留原项目的 `uno.skkk.icarus`，避免牵连桌面小组件与更新通道；正式发布前如需更换请同步修改 AndroidManifest、widget 与 update service 中的通道名。
+- 应用内更新检查仍指向原项目仓库，发布自有版本前请改 `lib/services/update_service.dart`。
+- Logo 已定版并应用：深红底、金环、白色人字常青树、金星与书本（`assets/logo.png`），Android 各密度 mipmap/adaptive icon 前景、iOS AppIcon 与应用内 `assets/app_icon_foreground.png` 均已替换；其他候选图在 `docs/logo-candidates/`。
+- 当前周次：教务系统未直接提供，优先使用用户设置的开学日期计算，否则按学期开始日期估算（秋季 9 月 1 日、春季 2 月 26 日），可在设置中校准。
 
 ## 许可证
 
-本项目采用 [MIT License](LICENSE) 许可证开源。
-
-```
-MIT License
-
-Copyright (c) 2025 SKKK
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
----
-
-<p align="center">
-  Made with ❤️ by SKKK
-</p>
+MIT License。原项目版权归 SKKK 所有，见 [LICENSE](LICENSE)。

@@ -849,7 +849,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 Navigator.pop(context);
                 // 使用手动构建的 mailto URL，避免编码问题
                 final emailUrl =
-                    'mailto:skkk@skkk.uno?subject=${Uri.encodeComponent('伊卡洛斯 - 问题反馈')}';
+                    'mailto:skkk@skkk.uno?subject=${Uri.encodeComponent('萍苑通 - 问题反馈')}';
                 final uri = Uri.parse(emailUrl);
                 try {
                   final launched = await launchUrl(
@@ -1088,7 +1088,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             const SizedBox(height: 20),
             // 应用名称
             Text(
-              '伊卡洛斯',
+              '萍苑通',
               style: theme.textTheme.headlineSmall?.copyWith(
                 fontWeight: FontWeight.bold,
               ),
@@ -1112,7 +1112,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             const SizedBox(height: 16),
             // 应用描述
             Text(
-              '伊卡洛斯是一款校园服务聚合应用，帮助学生更便捷地管理课程和成绩。',
+              '萍苑通是萍乡学院校园服务应用，帮助学生更便捷地管理课程和成绩。基于开源项目 Icarus（伊卡洛斯，MIT 许可证）适配萍乡学院教务系统。',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: colorScheme.onSurfaceVariant,
                 height: 1.5,
@@ -1202,7 +1202,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                   Navigator.pop(context);
                   showLicensePage(
                     context: context,
-                    applicationName: '伊卡洛斯',
+                    applicationName: '萍苑通',
                     applicationVersion: UpdateService.currentVersion,
                     applicationIcon: Container(
                       width: 64,
@@ -1605,7 +1605,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                         theme,
                         colorScheme,
                         null,
-                        '本应用（伊卡洛斯）尊重并保护用户的个人信息安全。为了向您提供课程表查询、成绩查询、学习通作业管理等服务，本隐私政策将向您说明我们如何处理您的个人信息。请在使用本应用前仔细阅读并理解本政策内容。\n\n'
+                        '本应用（萍苑通）尊重并保护用户的个人信息安全。为了向您提供课程表查询、成绩查询、学习通作业管理等服务，本隐私政策将向您说明我们如何处理您的个人信息。请在使用本应用前仔细阅读并理解本政策内容。\n\n'
                         '生效日期：2025年12月17日',
                       ),
                       _buildPrivacySection(

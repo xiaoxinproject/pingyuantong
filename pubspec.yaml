@@ -1,5 +1,5 @@
 name: icarus
-description: "伊卡洛斯 - 一款使用 Material 3 Expressive Design 设计的 Flutter 应用"
+description: "萍苑通 - 萍乡学院校园服务应用（基于 Icarus 适配萍乡学院超星教务系统），Material 3 Expressive Design"
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -123,6 +123,7 @@ flutter:
   assets:
     - assets/china_regions.json
     - assets/app_icon_foreground.png
+    - assets/logo.png
     - assets/wechat_pay.png
     - assets/alipay.png
 

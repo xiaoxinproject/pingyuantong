@@ -42,7 +42,7 @@ void main() async {
   runApp(const IcarusApp());
 }
 
-/// 伊卡洛斯应用主入口
+/// 萍苑通应用主入口
 class IcarusApp extends StatefulWidget {
   const IcarusApp({super.key});
 
@@ -92,7 +92,7 @@ class _IcarusAppState extends State<IcarusApp> {
             );
 
         return MaterialApp(
-          title: '伊卡洛斯',
+          title: '萍苑通',
           debugShowCheckedModeBanner: false,
           // 本地化配置 - 支持中文
           locale: const Locale('zh', 'CN'),
@@ -317,7 +317,7 @@ class _AppNavigatorState extends State<AppNavigator>
   @override
   void initState() {
     super.initState();
-    _jwxtService = JwxtService(baseUrl: 'https://jwyth.hnkjxy.net.cn');
+    _jwxtService = JwxtService(baseUrl: 'https://jw.pxu.edu.cn');
 
     // 初始化动画
     _loadingAnimationController = AnimationController(
@@ -747,7 +747,7 @@ class _AppNavigatorState extends State<AppNavigator>
                   ),
                   const SizedBox(height: 32),
                   Text(
-                    '伊卡洛斯',
+                    '萍苑通',
                     style: Theme.of(context).textTheme.headlineLarge?.copyWith(
                       fontWeight: FontWeight.bold,
                       color: colorScheme.onSurface,
