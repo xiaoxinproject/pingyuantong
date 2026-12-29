@@ -423,16 +423,20 @@ class AuthStorage {
     await clearWeatherCache();
   }
 
-  /// 获取天气城市拼音（用于 API 请求）
+  /// 默认天气城市：萍乡市安源区（萍乡学院所在地）
+  static const String defaultWeatherCityPinyin = 'pingxiang';
+  static const String defaultWeatherCityName = '萍乡市 · 安源区';
+
+  /// 获取天气城市拼音（用于 API 请求），未设置时默认萍乡
   static Future<String?> getWeatherCity() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keyWeatherCityPinyin);
+    return prefs.getString(_keyWeatherCityPinyin) ?? defaultWeatherCityPinyin;
   }
 
-  /// 获取天气城市显示名称
+  /// 获取天气城市显示名称，未设置时默认萍乡市安源区
   static Future<String?> getWeatherCityName() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keyWeatherCityName);
+    return prefs.getString(_keyWeatherCityName) ?? defaultWeatherCityName;
   }
 
   /// 清除天气城市设置

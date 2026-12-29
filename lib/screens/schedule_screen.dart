@@ -1883,12 +1883,317 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                   ],
                 ),
               ),
+              const SizedBox(height: 24),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          _showCourseEditDialog(course);
+                        },
+                        icon: const Icon(Icons.edit_rounded, size: 18),
+                        label: const Text('编辑课程'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(context);
+                          await widget.dataManager.deleteCourse(course);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('已删除这门课（本地），刷新课表不会恢复'),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          size: 18,
+                        ),
+                        label: const Text('删除课程'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (CourseEditStore.isEdited(course)) ...[
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: () async {
+                    Navigator.pop(context);
+                    await widget.dataManager.restoreCourse(course);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('已恢复教务原始数据')),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.restore_rounded, size: 18),
+                  label: const Text('恢复默认'),
+                ),
+              ],
               const SizedBox(height: 32),
             ],
           ),
         ),
       ),
     );
+  }
+
+  /// 编辑课程（本地二次修改，保存后叠加在教务课表之上）
+  void _showCourseEditDialog(Course course) {
+    final nameController = TextEditingController(text: course.name);
+    final teacherController = TextEditingController(text: course.teacher ?? '');
+    final locationController = TextEditingController(
+      text: course.location ?? '',
+    );
+    final weeksController = TextEditingController(
+      text: course.weeks.isEmpty ? '' : _formatWeeks(course.weeks),
+    );
+    var weekday = course.weekday;
+    var startSection = course.startSection;
+    var endSection = course.endSection;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      showDragHandle: false,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setModalState) {
+          final theme = Theme.of(context);
+          final colorScheme = theme.colorScheme;
+          return Container(
+            decoration: BoxDecoration(
+              color: colorScheme.surface,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(28),
+              ),
+            ),
+            padding: EdgeInsets.only(
+              left: 24,
+              right: 24,
+              top: 24,
+              bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '编辑课程',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '修改只保存在本地，刷新课表后仍生效，可恢复默认',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  TextField(
+                    controller: nameController,
+                    decoration: const InputDecoration(
+                      labelText: '课程名称',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: teacherController,
+                    decoration: const InputDecoration(
+                      labelText: '授课教师',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: locationController,
+                    decoration: const InputDecoration(
+                      labelText: '上课地点',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          initialValue: weekday,
+                          decoration: const InputDecoration(
+                            labelText: '星期',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: [
+                            for (var d = 1; d <= 7; d++)
+                              DropdownMenuItem(
+                                value: d,
+                                child: Text(_getWeekdayName(d)),
+                              ),
+                          ],
+                          onChanged: (v) =>
+                              setModalState(() => weekday = v ?? weekday),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          initialValue: startSection,
+                          decoration: const InputDecoration(
+                            labelText: '开始节次',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: [
+                            for (var i = 1; i <= 12; i++)
+                              DropdownMenuItem(value: i, child: Text('第$i节')),
+                          ],
+                          onChanged: (v) => setModalState(() {
+                            startSection = v ?? startSection;
+                            if (endSection < startSection) {
+                              endSection = startSection;
+                            }
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          initialValue: endSection,
+                          decoration: const InputDecoration(
+                            labelText: '结束节次',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: [
+                            for (var i = 1; i <= 12; i++)
+                              DropdownMenuItem(value: i, child: Text('第$i节')),
+                          ],
+                          onChanged: (v) => setModalState(() {
+                            endSection = v ?? endSection;
+                            if (endSection < startSection) {
+                              startSection = endSection;
+                            }
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: weeksController,
+                    decoration: const InputDecoration(
+                      labelText: '上课周次',
+                      hintText: '如 1-16 或 1,3,5-9',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('取消'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: () async {
+                            final weeks = _parseWeeksInput(
+                              weeksController.text,
+                            );
+                            final edited = Course(
+                              name: nameController.text.trim().isEmpty
+                                  ? course.name
+                                  : nameController.text.trim(),
+                              teacher: teacherController.text.trim().isEmpty
+                                  ? null
+                                  : teacherController.text.trim(),
+                              location: locationController.text.trim().isEmpty
+                                  ? null
+                                  : locationController.text.trim(),
+                              weekday: weekday,
+                              startSection: startSection,
+                              endSection: endSection,
+                              weekRange: weeks.isEmpty
+                                  ? course.weekRange
+                                  : '${_formatWeeks(weeks)}周',
+                              weeks: weeks.isEmpty ? course.weeks : weeks,
+                              editKey: course.editKey,
+                            );
+                            Navigator.pop(context);
+                            await widget.dataManager.saveCourseEdit(
+                              course,
+                              edited,
+                            );
+                            if (mounted) {
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                const SnackBar(content: Text('课程已修改')),
+                              );
+                            }
+                          },
+                          child: const Text('保存'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  String _formatWeeks(List<int> weeks) {
+    if (weeks.isEmpty) return '';
+    final sorted = [...weeks]..sort();
+    final parts = <String>[];
+    var start = sorted.first;
+    var prev = sorted.first;
+    for (final w in sorted.skip(1)) {
+      if (w == prev + 1) {
+        prev = w;
+      } else {
+        parts.add(start == prev ? '$start' : '$start-$prev');
+        start = prev = w;
+      }
+    }
+    parts.add(start == prev ? '$start' : '$start-$prev');
+    return parts.join(',');
+  }
+
+  List<int> _parseWeeksInput(String input) {
+    final weeks = <int>{};
+    for (final part in input.split(RegExp(r'[,，]'))) {
+      final range = part.trim().split('-');
+      if (range.length == 2) {
+        final a = int.tryParse(range[0].trim());
+        final b = int.tryParse(range[1].trim());
+        if (a != null && b != null) {
+          for (var w = a; w <= b; w++) {
+            if (w >= 1 && w <= 30) weeks.add(w);
+          }
+        }
+      } else {
+        final single = int.tryParse(part.trim());
+        if (single != null && single >= 1 && single <= 30) {
+          weeks.add(single);
+        }
+      }
+    }
+    return weeks.toList()..sort();
   }
 
   /// 获取课程时间字符串
@@ -2271,14 +2576,18 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                               title: const Text('课程时间设置'),
                               subtitle: const Text('设置开始时间、课时长度和课间时间'),
                               trailing: const Icon(Icons.chevron_right),
-                              onTap: () {
-                                _showCourseTimeSettings(
+                              onTap: () async {
+                                final updated = await _showCourseTimeSettings(
                                   context,
                                   theme,
                                   colorScheme,
                                   editingSettings,
-                                  setModalState,
                                 );
+                                if (updated != null) {
+                                  setModalState(() {
+                                    editingSettings = updated;
+                                  });
+                                }
                               },
                             ),
                             const Divider(height: 1, indent: 56, endIndent: 16),
@@ -2317,14 +2626,14 @@ class _ScheduleScreenState extends State<ScheduleScreen>
   }
 
   /// 显示课程时间设置（二级弹窗）
-  void _showCourseTimeSettings(
+  Future<ScheduleSettings?> _showCourseTimeSettings(
     BuildContext parentContext,
     ThemeData theme,
     ColorScheme colorScheme,
-    ScheduleSettings editingSettings,
-    StateSetter parentSetState,
+    ScheduleSettings initialSettings,
   ) {
-    showModalBottomSheet(
+    var editingSettings = initialSettings;
+    return showModalBottomSheet<ScheduleSettings>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -2358,7 +2667,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                   children: [
                     IconButton(
                       icon: const Icon(Icons.arrow_back),
-                      onPressed: () => Navigator.pop(context),
+                      onPressed: () => Navigator.pop(context, editingSettings),
                     ),
                     Expanded(
                       child: Text(
@@ -2393,7 +2702,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                           '上午开始',
                           editingSettings.morningStartTime,
                           (time) {
-                            parentSetState(() {
+                            setModalState(() {
                               editingSettings = editingSettings.copyWith(
                                 morningStartTime: time,
                               );
@@ -2406,7 +2715,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                           '下午开始',
                           editingSettings.afternoonStartTime,
                           (time) {
-                            parentSetState(() {
+                            setModalState(() {
                               editingSettings = editingSettings.copyWith(
                                 afternoonStartTime: time,
                               );
@@ -2419,7 +2728,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                           '晚上开始',
                           editingSettings.eveningStartTime,
                           (time) {
-                            parentSetState(() {
+                            setModalState(() {
                               editingSettings = editingSettings.copyWith(
                                 eveningStartTime: time,
                               );
@@ -2444,7 +2753,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                           30,
                           60,
                           (value) {
-                            parentSetState(() {
+                            setModalState(() {
                               editingSettings = editingSettings.copyWith(
                                 classDuration: value,
                               );
@@ -2460,7 +2769,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                           0,
                           20,
                           (value) {
-                            parentSetState(() {
+                            setModalState(() {
                               editingSettings = editingSettings.copyWith(
                                 shortBreak: value,
                               );
@@ -2476,7 +2785,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                           10,
                           40,
                           (value) {
-                            parentSetState(() {
+                            setModalState(() {
                               editingSettings = editingSettings.copyWith(
                                 longBreak: value,
                               );
@@ -2492,7 +2801,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                           1,
                           4,
                           (value) {
-                            parentSetState(() {
+                            setModalState(() {
                               editingSettings = editingSettings.copyWith(
                                 longBreakInterval: value,
                               );

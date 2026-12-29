@@ -553,6 +553,8 @@ class JwxtService {
           .whereType<Map<String, dynamic>>()
           .toList();
 
+      _deriveClassInfo(rows);
+
       // 每门课占连续两小节、每小节一行，按 课程+星期+周次+教师+教室 合并
       final grouped = <String, List<Map<String, dynamic>>>{};
       for (final row in rows) {
@@ -612,6 +614,39 @@ class JwxtService {
     }
   }
 
+  /// 从教学班名称（如「无机非金属材料工程(电瓷方向)2401班」）提取
+  /// 班级、专业、入学年份；学习层次按本科院校默认本科。
+  /// 学校未开通学生基本信息页，这是教务数据里能拿到的最可靠来源。
+  void _deriveClassInfo(List<Map<String, dynamic>> rows) {
+    if (_currentUser == null || rows.isEmpty) return;
+    final counts = <String, int>{};
+    for (final row in rows) {
+      final jxbmc = row['jxbmc']?.toString() ?? '';
+      for (final part in jxbmc.split(',')) {
+        final name = part.trim();
+        if (name.endsWith('班') && name.length > 3) {
+          counts[name] = (counts[name] ?? 0) + 1;
+        }
+      }
+    }
+    if (counts.isEmpty) return;
+    final className = counts.entries
+        .reduce((a, b) => a.value >= b.value ? a : b)
+        .key;
+    // 班级名尾部形如 2401班：前两位是入学年份后两位
+    final codeMatch = RegExp(r'(\d{2})\d{2}班$').firstMatch(className);
+    final enrollmentYear = codeMatch != null
+        ? '${2000 + int.parse(codeMatch.group(1)!)}'
+        : null;
+    final major = className.replaceAll(RegExp(r'\d{4}班$'), '');
+    _currentUser = _currentUser!.copyWith(
+      className: className,
+      major: major.isEmpty ? null : major,
+      enrollmentYear: enrollmentYear,
+      studyLevel: '本科',
+    );
+  }
+
   /// 获取可用学期列表（当前及以前学期，倒序）
   Future<List<String>> getAvailableSemesters() async {
     if (!_isLoggedIn) return [];
@@ -647,7 +682,7 @@ class JwxtService {
         // 无新增时停止，避免重复成绩。
         var added = 0;
         for (final row in results) {
-          if (seenIds.add('${row['id']}')) {
+          if (seenIds.add('${row['xnxq']}|${row['kcbh']}|${row['zhcj']}')) {
             rows.add(row);
             added++;
           }

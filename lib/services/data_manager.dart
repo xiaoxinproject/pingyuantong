@@ -10,6 +10,7 @@ import 'auth_storage.dart';
 import 'jwxt_service.dart';
 import 'widget_service.dart';
 import 'notification_service.dart';
+import 'course_edit_store.dart';
 
 /// 数据加载状态
 enum LoadingState { idle, loading, loaded, error }
@@ -212,7 +213,7 @@ class DataManager extends ChangeNotifier {
       final (cacheData, isValid) = await AuthStorage.getScheduleCache();
       if (cacheData != null) {
         final json = jsonDecode(cacheData) as Map<String, dynamic>;
-        _schedule = Schedule.fromJson(json);
+        _schedule = await CourseEditStore.apply(Schedule.fromJson(json));
         _currentWeek = await AuthStorage.calculateCurrentWeek();
         _scheduleState = LoadingState.loaded;
         debugPrint('使用课程表缓存数据 (有效: $isValid)');
@@ -278,7 +279,13 @@ class DataManager extends ChangeNotifier {
     try {
       final schedule = await jwxtService.getSchedule(xnxq: xnxq);
       if (schedule != null) {
-        _schedule = schedule;
+        _schedule = await CourseEditStore.apply(schedule);
+        // 课表里顺带解析出的班级/入学年份等同步到用户信息
+        final jwUser = jwxtService.currentUser;
+        if (jwUser != null && jwUser.className != null) {
+          _user = jwUser;
+          await _saveUserToCache(jwUser);
+        }
         _scheduleState = LoadingState.loaded;
 
         // 获取当前周次
@@ -299,7 +306,7 @@ class DataManager extends ChangeNotifier {
         final (cacheData, _) = await AuthStorage.getScheduleCache();
         if (cacheData != null) {
           final json = jsonDecode(cacheData) as Map<String, dynamic>;
-          _schedule = Schedule.fromJson(json);
+          _schedule = await CourseEditStore.apply(Schedule.fromJson(json));
           _currentWeek = await AuthStorage.calculateCurrentWeek();
           _scheduleState = LoadingState.loaded;
           debugPrint('使用过期的课程表缓存');
@@ -317,7 +324,7 @@ class DataManager extends ChangeNotifier {
       final (cacheData, _) = await AuthStorage.getScheduleCache();
       if (cacheData != null) {
         final json = jsonDecode(cacheData) as Map<String, dynamic>;
-        _schedule = Schedule.fromJson(json);
+        _schedule = await CourseEditStore.apply(Schedule.fromJson(json));
         _currentWeek = await AuthStorage.calculateCurrentWeek();
         _scheduleState = LoadingState.loaded;
         debugPrint('网络异常，使用过期的课程表缓存');
@@ -331,6 +338,37 @@ class DataManager extends ChangeNotifier {
     }
 
     notifyListeners();
+  }
+
+  /// 保存对一门课的本地修改并刷新课表显示
+  Future<void> saveCourseEdit(Course original, Course edited) async {
+    await CourseEditStore.saveEdit(_schedule?.semester, original, edited);
+    await _reapplyCourseEdits();
+  }
+
+  /// 本地删除一门课
+  Future<void> deleteCourse(Course course) async {
+    await CourseEditStore.deleteCourse(_schedule?.semester, course);
+    await _reapplyCourseEdits();
+  }
+
+  /// 恢复一门课的教务原始数据
+  Future<void> restoreCourse(Course course) async {
+    await CourseEditStore.restoreCourse(_schedule?.semester, course);
+    await _reapplyCourseEdits();
+  }
+
+  Future<void> _reapplyCourseEdits() async {
+    // 以缓存中的原始课表为基底重新叠加修改
+    final (cacheData, _) = await AuthStorage.getScheduleCache();
+    if (cacheData != null) {
+      final json = jsonDecode(cacheData) as Map<String, dynamic>;
+      _schedule = await CourseEditStore.apply(Schedule.fromJson(json));
+    } else if (_schedule != null) {
+      _schedule = await CourseEditStore.apply(_schedule!);
+    }
+    notifyListeners();
+    await _updateWidget();
   }
 
   /// 从缓存加载成绩

@@ -399,7 +399,7 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
                 controller: _usernameController,
                 decoration: const InputDecoration(
                   labelText: '学习通账号',
-                  hintText: '手机号/学号',
+                  hintText: '手机号',
                   prefixIcon: Icon(Icons.person_outline_rounded),
                 ),
                 keyboardType: TextInputType.text,

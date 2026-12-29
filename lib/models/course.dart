@@ -32,6 +32,9 @@ class Course {
   /// 课程颜色（用于UI显示）
   final Color? color;
 
+  /// 本地二次修改的原课程标识（非空表示已被用户修改过）
+  final String? editKey;
+
   const Course({
     required this.name,
     this.teacher,
@@ -42,7 +45,34 @@ class Course {
     this.weekRange,
     this.weeks = const [],
     this.color,
+    this.editKey,
   });
+
+  Course copyWith({
+    String? name,
+    String? teacher,
+    String? location,
+    int? weekday,
+    int? startSection,
+    int? endSection,
+    String? weekRange,
+    List<int>? weeks,
+    Color? color,
+    String? editKey,
+  }) {
+    return Course(
+      name: name ?? this.name,
+      teacher: teacher ?? this.teacher,
+      location: location ?? this.location,
+      weekday: weekday ?? this.weekday,
+      startSection: startSection ?? this.startSection,
+      endSection: endSection ?? this.endSection,
+      weekRange: weekRange ?? this.weekRange,
+      weeks: weeks ?? this.weeks,
+      color: color ?? this.color,
+      editKey: editKey ?? this.editKey,
+    );
+  }
 
   /// 节次数量
   int get sectionCount => endSection - startSection + 1;
@@ -58,6 +88,7 @@ class Course {
       endSection: json['endSection'] as int,
       weekRange: json['weekRange'] as String?,
       weeks: (json['weeks'] as List<dynamic>?)?.cast<int>() ?? [],
+      editKey: json['editKey'] as String?,
     );
   }
 
@@ -72,6 +103,7 @@ class Course {
       'endSection': endSection,
       'weekRange': weekRange,
       'weeks': weeks,
+      'editKey': editKey,
     };
   }
 

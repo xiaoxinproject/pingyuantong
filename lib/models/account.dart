@@ -10,7 +10,7 @@ enum AccountType {
 
 /// 学习通账号配置（可选）
 class XuexitongAccount {
-  /// 学习通账号（手机号/学号）
+  /// 学习通账号（手机号）
   final String username;
 
   /// 学习通密码

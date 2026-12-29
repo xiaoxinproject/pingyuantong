@@ -424,7 +424,7 @@ class XxtSignAccount {
   /// 唯一标识符
   final String id;
 
-  /// 学习通账号（手机号/学号）
+  /// 学习通账号（手机号）
   final String username;
 
   /// 学习通密码

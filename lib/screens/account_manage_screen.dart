@@ -827,7 +827,7 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
                           controller: _xxtUsernameController,
                           decoration: const InputDecoration(
                             labelText: '学习通账号',
-                            hintText: '手机号/学号',
+                            hintText: '手机号',
                             prefixIcon: Icon(Icons.school_outlined, size: 20),
                           ),
                           keyboardType: TextInputType.text,
@@ -1035,7 +1035,7 @@ class _XuexitongFormSheetState extends State<_XuexitongFormSheet> {
                 controller: _usernameController,
                 decoration: const InputDecoration(
                   labelText: '学习通账号',
-                  hintText: '手机号/学号',
+                  hintText: '手机号',
                   prefixIcon: Icon(Icons.person_outline, size: 20),
                 ),
                 keyboardType: TextInputType.text,
