@@ -2,6 +2,7 @@
 /// 用户信息和设置选项
 library;
 
+import 'pdd_pickup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -471,6 +472,23 @@ class _ProfileScreenState extends State<ProfileScreen>
             '主题设置',
             themeService.themeModeDisplayName,
             onTap: () => _showThemeDialog(),
+          ),
+          Divider(
+            height: 1,
+            indent: 16,
+            endIndent: 16,
+            color: colorScheme.outline.withValues(alpha: 0.1),
+          ),
+          _buildSettingItem(
+            theme,
+            colorScheme,
+            Icons.local_shipping_outlined,
+            '快递取件码',
+            '拼多多',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (context) => const PddPickupScreen()),
+            ),
           ),
           Divider(
             height: 1,
