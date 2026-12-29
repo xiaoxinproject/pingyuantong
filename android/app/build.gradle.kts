@@ -23,17 +23,24 @@ android {
     ndkVersion = flutter.ndkVersion
 
     signingConfigs {
-    create("release") {
-        keyAlias = keystoreProperties["keyAlias"] as String
-        keyPassword = keystoreProperties["keyPassword"] as String
-        storeFile = file(keystoreProperties["storeFile"] as String)
-        storePassword = keystoreProperties["storePassword"] as String
+    // 有 key.properties 时用正式签名；没有（CI/本地调试）回退到 debug 签名，保证能打包
+    if (keystorePropertiesFile.exists()) {
+        create("release") {
+            keyAlias = keystoreProperties["keyAlias"] as String
+            keyPassword = keystoreProperties["keyPassword"] as String
+            storeFile = file(keystoreProperties["storeFile"] as String)
+            storePassword = keystoreProperties["storePassword"] as String
+        }
     }
 }
 
 buildTypes {
     getByName("release") {
-        signingConfig = signingConfigs.getByName("release")
+        signingConfig = if (keystorePropertiesFile.exists()) {
+            signingConfigs.getByName("release")
+        } else {
+            signingConfigs.getByName("debug")
+        }
         isMinifyEnabled = false
         isShrinkResources = false
     }
