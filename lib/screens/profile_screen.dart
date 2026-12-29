@@ -887,7 +887,7 @@ class _ProfileScreenState extends State<ProfileScreen>
               const Color(0xFF24292F),
               () {
                 Navigator.pop(context);
-                _launchUrl('https://github.com/Kou-JunHao/Icarus/issues/new');
+                _launchUrl('https://github.com/xiaoxinproject/pingyuantong/issues/new');
               },
             ),
             const SizedBox(height: 20),
@@ -1146,7 +1146,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                       ),
                       const Spacer(),
                       Text(
-                        'SKKK',
+                        'xiaoxin',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
@@ -1157,7 +1157,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                   // 项目地址
                   InkWell(
                     onTap: () =>
-                        _launchUrl('https://github.com/Kou-JunHao/Icarus'),
+                        _launchUrl('https://github.com/xiaoxinproject/pingyuantong'),
                     borderRadius: BorderRadius.circular(8),
                     child: Row(
                       children: [
@@ -1239,7 +1239,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             const SizedBox(height: 16),
             // 版权信息
             Text(
-              '© 2025 SKKK. MIT License.',
+              '© 2026 xiaoxin. MIT License.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.outline,
               ),
@@ -1717,7 +1717,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                         '十、联系我们',
                         '如您对本隐私政策或个人信息保护有任何疑问、意见或建议，可通过以下方式联系我们：\n\n'
                             '• 应用内反馈\n'
-                            '• GitHub Issues：https://github.com/Kou-JunHao/Icarus/issues\n\n'
+                            '• GitHub Issues：https://github.com/xiaoxinproject/pingyuantong/issues\n\n'
                             '我们会在收到您的反馈后尽快回复。\n\n'
                             '最后更新：2025年12月17日',
                       ),
