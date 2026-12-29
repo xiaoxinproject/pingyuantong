@@ -304,8 +304,8 @@ class DownloadProgress {
 /// 更新服务
 class UpdateService {
   // GitHub 仓库信息
-  static const String _owner = 'Kou-JunHao';
-  static const String _repo = 'Icarus';
+  static const String _owner = 'xiaoxinproject';
+  static const String _repo = 'pingyuantong';
 
   // 当前应用版本（从 package_info_plus 动态获取）
   static String _currentVersion = '';
@@ -380,7 +380,7 @@ class UpdateService {
       receiveTimeout: const Duration(seconds: 30),
       headers: {
         'Accept': 'application/vnd.github.v3+json',
-        'User-Agent': 'Icarus-App',
+        'User-Agent': 'PingYuanTong-App',
       },
     ),
   );
@@ -691,7 +691,7 @@ class UpdateService {
         return const DownloadResult.failure(DownloadError.directoryError);
       }
 
-      final fileName = 'icarus_${updateInfo.version}.apk';
+      final fileName = 'pingyuantong_${updateInfo.version}.apk';
       final filePath = '$downloadDir/$fileName';
 
       // 检查文件是否已存在且完整
@@ -1001,7 +1001,7 @@ class UpdateService {
           await _completeDownloadNotification(
             filePath,
             '下载完成',
-            '点击安装 Icarus v${updateInfo.version}',
+            '点击安装萍苑通 v${updateInfo.version}',
           );
         }
         _updateProgress(
