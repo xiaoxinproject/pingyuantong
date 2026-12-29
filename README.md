@@ -2,7 +2,7 @@
 
 萍乡学院校园服务应用：课表、成绩、考试安排查询，Material 3 Expressive 设计。
 
-基于开源项目 [Icarus（伊卡洛斯）](https://github.com/OpenBond-Project/Icarus)（MIT 许可证，原作者 SKKK，原版对接湖南科技职业学院强智教务系统）适配萍乡学院教务系统。UI 与功能结构沿用原项目，教务服务层（`lib/services/jwxt_service.dart`）已重写为萍乡学院超星教务版，公开 API 与原版保持一致。
+基于开源项目 [Icarus（伊卡洛斯）](https://github.com/OpenBond-Project/Icarus)重写为萍乡学院超星教务版，公开 API 与原版保持一致。
 
 > 校训：厚德至善，励学笃行。
 
@@ -49,4 +49,4 @@ flutter build apk --release
 
 ## 许可证
 
-MIT License。原项目版权归 SKKK 所有，见 [LICENSE](LICENSE)。
+MIT License。见 [LICENSE](LICENSE)。
