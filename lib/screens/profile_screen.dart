@@ -837,6 +837,45 @@ class _ProfileScreenState extends State<ProfileScreen>
             ),
             const SizedBox(height: 24),
             // 反馈方式选项
+            // 邮件反馈
+            _buildFeedbackOption(
+              theme,
+              colorScheme,
+              '发送邮件',
+              '3447628980@qq.com',
+              Icons.email_outlined,
+              colorScheme.primary,
+              () async {
+                Navigator.pop(context);
+                final emailUrl =
+                    'mailto:3447628980@qq.com?subject=${Uri.encodeComponent('萍苑通 - 问题反馈')}';
+                final uri = Uri.parse(emailUrl);
+                try {
+                  final launched = await launchUrl(
+                    uri,
+                    mode: LaunchMode.externalApplication,
+                  );
+                  if (!launched && mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('无法打开邮件应用'),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('无法打开邮件应用'),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  }
+                }
+              },
+            ),
+            const SizedBox(height: 12),
             // GitHub Issue
             _buildFeedbackOption(
               theme,
