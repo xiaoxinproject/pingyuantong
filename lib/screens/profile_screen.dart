@@ -886,7 +886,9 @@ class _ProfileScreenState extends State<ProfileScreen>
               const Color(0xFF24292F),
               () {
                 Navigator.pop(context);
-                _launchUrl('https://github.com/xiaoxinproject/pingyuantong/issues/new');
+                _launchUrl(
+                  'https://github.com/xiaoxinproject/pingyuantong/issues/new',
+                );
               },
             ),
             const SizedBox(height: 20),
@@ -1155,8 +1157,9 @@ class _ProfileScreenState extends State<ProfileScreen>
                   const SizedBox(height: 12),
                   // 项目地址
                   InkWell(
-                    onTap: () =>
-                        _launchUrl('https://github.com/xiaoxinproject/pingyuantong'),
+                    onTap: () => _launchUrl(
+                      'https://github.com/xiaoxinproject/pingyuantong',
+                    ),
                     borderRadius: BorderRadius.circular(8),
                     child: Row(
                       children: [

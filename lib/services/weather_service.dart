@@ -250,7 +250,8 @@ class WeatherInfo {
 
 /// 天气服务
 class WeatherService {
-  static const String _baseUrl = 'http://weather.skkk.uno';
+  // Open-Meteo 免费天气 API（无需 key）
+  static const String _baseUrl = 'https://api.open-meteo.com';
 
   Dio? _dio;
 
@@ -308,16 +309,90 @@ class WeatherService {
     }
 
     try {
+      // 先用地理编码把城市拼音换成坐标（限定中国，取第一个）
+      double latitude = 27.61672; // 萍乡默认坐标
+      double longitude = 113.85353;
+      String cityName = cityPinyin;
+      try {
+        final geo = await dio.get(
+          'https://geocoding-api.open-meteo.com/v1/search',
+          queryParameters: {
+            'name': cityPinyin,
+            'count': 1,
+            'language': 'zh',
+            'countryCode': 'CN',
+          },
+        );
+        final results =
+            (geo.data as Map<String, dynamic>?)?['results'] as List<dynamic>?;
+        if (results != null && results.isNotEmpty) {
+          final first = results.first as Map<String, dynamic>;
+          latitude = (first['latitude'] as num).toDouble();
+          longitude = (first['longitude'] as num).toDouble();
+          cityName = first['name'] as String? ?? cityPinyin;
+        }
+      } catch (_) {
+        // 地理编码失败时用萍乡默认坐标
+      }
+
       final response = await dio.get(
-        '/api/weather',
-        queryParameters: {'city': cityPinyin},
+        '/v1/forecast',
+        queryParameters: {
+          'latitude': latitude,
+          'longitude': longitude,
+          'current':
+              'temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover',
+          'daily': 'temperature_2m_max,temperature_2m_min,sunrise,sunset',
+          'timezone': 'Asia/Shanghai',
+          'forecast_days': 1,
+        },
       );
 
       if (response.statusCode == 200 && response.data != null) {
         final json = response.data as Map<String, dynamic>;
-        if (json['success'] == true) {
-          final weather = WeatherInfo.fromJson(json);
-          // 保存到缓存
+        final current = json['current'] as Map<String, dynamic>?;
+        if (current != null) {
+          final daily = json['daily'] as Map<String, dynamic>? ?? {};
+          double dailyNum(String key) {
+            final list = daily[key] as List<dynamic>?;
+            return (list != null && list.isNotEmpty)
+                ? (list.first as num).toDouble()
+                : 0.0;
+          }
+
+          DateTime? dailyTime(String key) {
+            final list = daily[key] as List<dynamic>?;
+            return (list != null && list.isNotEmpty)
+                ? DateTime.tryParse(list.first.toString())
+                : null;
+          }
+
+          final code = (current['weather_code'] as num?)?.toInt() ?? 0;
+          final (description, icon) = _describeWeatherCode(code);
+          final weather = WeatherInfo(
+            condition: description,
+            description: description,
+            temperature: (current['temperature_2m'] as num?)?.toDouble() ?? 0.0,
+            feelsLike:
+                (current['apparent_temperature'] as num?)?.toDouble() ?? 0.0,
+            minTemp: dailyNum('temperature_2m_min'),
+            maxTemp: dailyNum('temperature_2m_max'),
+            humidity: (current['relative_humidity_2m'] as num?)?.toInt() ?? 0,
+            pressure: (current['pressure_msl'] as num?)?.toInt() ?? 0,
+            windSpeed:
+                ((current['wind_speed_10m'] as num?)?.toDouble() ?? 0.0) / 3.6,
+            windDegree: (current['wind_direction_10m'] as num?)?.toInt(),
+            windGust:
+                ((current['wind_gusts_10m'] as num?)?.toDouble() ?? 0.0) / 3.6,
+            visibility: 0,
+            clouds: (current['cloud_cover'] as num?)?.toInt() ?? 0,
+            icon: icon,
+            iconUrl: '',
+            cityName: cityName,
+            sunrise: dailyTime('sunrise'),
+            sunset: dailyTime('sunset'),
+            dataTime: DateTime.tryParse(current['time']?.toString() ?? ''),
+          );
           await _saveToCache(weather);
           return weather;
         }
@@ -367,6 +442,32 @@ class WeatherService {
       cityPinyin: cityPinyin,
       forceRefresh: true, // 已经检查过缓存了
     );
+  }
+
+  /// WMO 天气代码转中文描述与图标
+  (String, String) _describeWeatherCode(int code) {
+    return switch (code) {
+      0 => ('晴', '01d'),
+      1 => ('晴间多云', '02d'),
+      2 => ('多云', '03d'),
+      3 => ('阴', '04d'),
+      45 || 48 => ('雾', '50d'),
+      51 || 53 || 55 => ('毛毛雨', '09d'),
+      56 || 57 => ('冻毛毛雨', '09d'),
+      61 => ('小雨', '10d'),
+      63 => ('中雨', '10d'),
+      65 => ('大雨', '10d'),
+      66 || 67 => ('冻雨', '10d'),
+      71 => ('小雪', '13d'),
+      73 => ('中雪', '13d'),
+      75 => ('大雪', '13d'),
+      77 => ('雪粒', '13d'),
+      80 || 81 || 82 => ('阵雨', '09d'),
+      85 || 86 => ('阵雪', '13d'),
+      95 => ('雷阵雨', '11d'),
+      96 || 99 => ('雷阵雨伴冰雹', '11d'),
+      _ => ('未知', '01d'),
+    };
   }
 
   /// 检查用户是否已设置天气城市

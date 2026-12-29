@@ -94,7 +94,8 @@ class JwxtService {
         followRedirects: true,
         validateStatus: (status) => status != null && status < 500,
         headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
+          'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
           'Accept':
               'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
@@ -112,8 +113,9 @@ class JwxtService {
   /// 页面 JS 形如 publicKey = "MIGfMA0G..."（base64 DER，1024 bit，
   /// modulus 位于 DER 偏移 29 处共 128 字节）。
   BigInt? _parseModulus(String html) {
-    final match = RegExp(r'publicKey\s*=\s*"([A-Za-z0-9+/=]+)"')
-        .firstMatch(html);
+    final match = RegExp(
+      r'publicKey\s*=\s*"([A-Za-z0-9+/=]+)"',
+    ).firstMatch(html);
     if (match == null) return null;
     try {
       final der = base64Decode(match.group(1)!);
@@ -174,8 +176,9 @@ class JwxtService {
         .replaceAll(RegExp(r'<style[\s\S]*?</style>'), ' ')
         .replaceAll(RegExp(r'<[^>]+>'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ');
-    final fallback = RegExp(r'([^。；;]{0,30}(错误|失败|不正确|异常|锁定)[^。；;]{0,10})')
-        .firstMatch(text);
+    final fallback = RegExp(
+      r'([^。；;]{0,30}(错误|失败|不正确|异常|锁定)[^。；;]{0,10})',
+    ).firstMatch(text);
     if (fallback != null) {
       final msg = fallback.group(1)!.trim();
       if (msg.isNotEmpty && msg.length <= 40) return msg;
@@ -198,7 +201,8 @@ class JwxtService {
           captcha: captcha,
         );
       } on DioException catch (e) {
-        final retryable = e.type == DioExceptionType.connectionTimeout ||
+        final retryable =
+            e.type == DioExceptionType.connectionTimeout ||
             e.type == DioExceptionType.connectionError ||
             e.type == DioExceptionType.sendTimeout ||
             e.type == DioExceptionType.receiveTimeout;
@@ -222,15 +226,18 @@ class JwxtService {
     final loginPage = await _dio.get<String>('/admin/login');
     final modulus = _parseModulus(loginPage.data ?? '') ?? _fallbackModulus;
 
-    // 2. POST 登录表单
-    final response = await _dio.post<String>(
+    // 2. POST 登录表单（手动跟随重定向，确保跳转响应里的
+    // Set-Cookie 被保存，否则后续请求会丢会话）
+    final response = await _followRedirects(
+      'POST',
       '/admin/login',
       data: {
-        'username': username,
-        'password': _rsaEncrypt(password, modulus),
+        'username': username.trim(),
+        'password': _rsaEncrypt(password.trim(), modulus),
+        'vcode': '',
         'jcaptchaCode': captcha,
+        'rememberMe': '',
       },
-      options: Options(contentType: Headers.formUrlEncodedContentType),
     );
     final body = response.data ?? '';
     final finalPath = response.realUri.path;
@@ -330,8 +337,64 @@ class JwxtService {
 
   bool _isSessionExpired(Response response) {
     if (response.realUri.path.contains('/admin/login')) return true;
+    final location = response.headers.value('location') ?? '';
+    if (location.contains('/admin/login')) return true;
     final body = response.data?.toString() ?? '';
     return _looksLikeLoginPage(body);
+  }
+
+  /// 手动跟随重定向：Dio 自动重定向时跳转响应里的 Set-Cookie 会丢失，
+  /// 教务系统的会话 Cookie 正是在登录跳转时下发的，必须逐跳保存。
+  Future<Response<String>> _followRedirects(
+    String method,
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    Map<String, dynamic>? data,
+  }) async {
+    var currentMethod = method;
+    var currentPath = path;
+    var currentQuery = queryParameters;
+    var currentData = data;
+    late Response<String> response;
+    for (var hop = 0; hop <= 5; hop++) {
+      final options = Options(
+        followRedirects: false,
+        validateStatus: (status) => status != null && status < 500,
+        contentType: currentData != null
+            ? Headers.formUrlEncodedContentType
+            : null,
+      );
+      response = currentMethod == 'POST'
+          ? await _dio.post<String>(
+              currentPath,
+              queryParameters: currentQuery,
+              data: currentData,
+              options: options,
+            )
+          : await _dio.get<String>(
+              currentPath,
+              queryParameters: currentQuery,
+              options: options,
+            );
+      final status = response.statusCode ?? 0;
+      final location = response.headers.value('location');
+      if (![301, 302, 303, 307, 308].contains(status) || location == null) {
+        return response;
+      }
+      if (location.contains('/admin/login')) {
+        // 跳回登录页 = 会话过期，交给上层处理
+        return response;
+      }
+      final uri = Uri.parse(location);
+      currentPath = uri.path;
+      currentQuery = uri.queryParameters.isEmpty ? null : uri.queryParameters;
+      if (status == 303 ||
+          ((status == 301 || status == 302) && currentMethod == 'POST')) {
+        currentMethod = 'GET';
+        currentData = null;
+      }
+    }
+    return response;
   }
 
   Future<bool> _tryAutoRelogin() async {
@@ -349,13 +412,18 @@ class JwxtService {
     String path, {
     Map<String, dynamic>? queryParameters,
   }) async {
-    var response = await _dio.get<String>(
+    var response = await _followRedirects(
+      'GET',
       path,
       queryParameters: queryParameters,
     );
     if (_isSessionExpired(response)) {
       if (!await _tryAutoRelogin()) return null;
-      response = await _dio.get<String>(path, queryParameters: queryParameters);
+      response = await _followRedirects(
+        'GET',
+        path,
+        queryParameters: queryParameters,
+      );
       if (_isSessionExpired(response)) return null;
     }
     return response;
@@ -367,11 +435,11 @@ class JwxtService {
     Map<String, dynamic>? queryParameters,
     required Map<String, dynamic> data,
   }) async {
-    Future<Response<String>> doPost() => _dio.post<String>(
+    Future<Response<String>> doPost() => _followRedirects(
+      'POST',
       path,
       queryParameters: queryParameters,
       data: data,
-      options: Options(contentType: Headers.formUrlEncodedContentType),
     );
     var response = await doPost();
     if (_isSessionExpired(response)) {
@@ -415,11 +483,9 @@ class JwxtService {
     _currentSemester = xnxq;
 
     final semesters =
-        RegExp(r'<option[^>]*value="(\d{4}-\d{4}-[12])"')
-            .allMatches(html)
-            .map((m) => m.group(1)!)
-            .toSet()
-            .toList()
+        RegExp(
+            r'<option[^>]*value="(\d{4}-\d{4}-[12])"',
+          ).allMatches(html).map((m) => m.group(1)!).toSet().toList()
           ..sort((a, b) => b.compareTo(a));
     return (xhid: xhid, xqdm: xqdm, xnxq: xnxq, semesters: semesters);
   }
