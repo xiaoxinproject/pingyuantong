@@ -1886,6 +1886,14 @@ class _ScheduleScreenState extends State<ScheduleScreen>
               const SizedBox(height: 24),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: _CourseReminderRow(
+                  course: course,
+                  dataManager: widget.dataManager,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Row(
                   children: [
                     Expanded(
@@ -3338,6 +3346,147 @@ class _ScheduleScreenState extends State<ScheduleScreen>
               fontFamily: 'monospace',
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 单门课程提醒开关（提前分钟数可选）
+class _CourseReminderRow extends StatefulWidget {
+  final Course course;
+  final DataManager dataManager;
+
+  const _CourseReminderRow({required this.course, required this.dataManager});
+
+  @override
+  State<_CourseReminderRow> createState() => _CourseReminderRowState();
+}
+
+class _CourseReminderRowState extends State<_CourseReminderRow> {
+  int? _minutesBefore;
+  bool _loaded = false;
+  static const _options = [5, 10, 15, 30, 60];
+
+  @override
+  void initState() {
+    super.initState();
+    CourseReminderStore.minutesFor(
+      widget.dataManager.schedule?.semester,
+      widget.course,
+    ).then((value) {
+      if (mounted) {
+        setState(() {
+          _minutesBefore = value;
+          _loaded = true;
+        });
+      }
+    });
+  }
+
+  Future<void> _apply(int? minutes) async {
+    // 首次开启且没设开学日期时，先让用户确认开学日期（第一周周一）
+    if (minutes != null) {
+      final startDate = await AuthStorage.getSemesterStartDate();
+      if (startDate == null && mounted) {
+        final now = DateTime.now();
+        final picked = await showDatePicker(
+          context: context,
+          initialDate: now,
+          firstDate: DateTime(now.year - 1),
+          lastDate: DateTime(now.year + 1),
+          helpText: '选择本学期开学日期（第一周）',
+        );
+        if (picked == null) return;
+        await AuthStorage.saveSemesterStartDate(picked);
+      }
+      final granted = await NotificationService().requestPermission();
+      if (!granted && mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('未授予通知权限，提醒可能无法弹出')));
+      }
+    }
+    setState(() => _minutesBefore = minutes);
+    final count = await widget.dataManager.setCourseReminder(
+      widget.course,
+      minutes,
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            minutes == null ? '已关闭这门课的提醒' : '已开启提醒：提前 $minutes 分钟，共 $count 次',
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final enabled = _minutesBefore != null;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Icon(
+                enabled
+                    ? Icons.notifications_active_rounded
+                    : Icons.notifications_none_rounded,
+                color: colorScheme.primary,
+                size: 22,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  '上课提醒',
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Switch(
+                value: enabled,
+                onChanged: _loaded
+                    ? (value) => _apply(value ? 15 : null)
+                    : null,
+              ),
+            ],
+          ),
+          if (enabled) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Text(
+                  '提前',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                for (final option in _options)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text('$option分'),
+                      selected: _minutesBefore == option,
+                      onSelected: (_) => _apply(option),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ],
         ],
       ),
     );

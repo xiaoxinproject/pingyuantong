@@ -11,6 +11,7 @@ import 'package:timezone/data/latest.dart' as tz_data;
 
 import '../models/models.dart';
 import 'auth_storage.dart';
+import 'course_reminder_store.dart';
 
 /// 通知服务
 class NotificationService {
@@ -232,8 +233,8 @@ class NotificationService {
       return;
     }
 
-    // 取消所有已安排的通知
-    await cancelAllNotifications();
+    // 取消全局课程通知（保留单门课提醒，id >= 20000）
+    await _cancelByIdRange(0, 19999);
 
     // 获取提前通知的分钟数
     final minutesBefore = await getMinutesBefore();
@@ -295,6 +296,97 @@ class NotificationService {
     }
 
     debugPrint('共安排了 $notificationId 个课程通知');
+  }
+
+  Future<void> _cancelByIdRange(int minId, int maxId) async {
+    final pending = await _notifications.pendingNotificationRequests();
+    for (final request in pending) {
+      if (request.id >= minId && request.id <= maxId) {
+        await _notifications.cancel(request.id);
+      }
+    }
+  }
+
+  /// 为用户单独开启提醒的课程安排通知（整个学期、按周次）
+  /// 需要已设置开学日期；未设置时按当前周估算第一周周一。
+  Future<int> schedulePerCourseReminders({
+    required Schedule schedule,
+    required int currentWeek,
+  }) async {
+    if (!_isInitialized) await initialize();
+    _initializeTimezone();
+
+    await _cancelByIdRange(20000, 29999);
+
+    final reminders = await CourseReminderStore.load();
+    if (reminders.isEmpty) return 0;
+
+    final hasPermission = await checkPermission();
+    if (!hasPermission) {
+      debugPrint('没有通知权限，跳过单门课提醒');
+      return 0;
+    }
+
+    final settings = await AuthStorage.getScheduleSettings();
+    final customTimetable = await AuthStorage.getCustomTimetable();
+    final sectionTimes =
+        customTimetable ?? AuthStorage.generateTimetable(settings);
+
+    // 第一周周一
+    final startDate = await AuthStorage.getSemesterStartDate();
+    final now = DateTime.now();
+    final DateTime firstMonday;
+    if (startDate != null) {
+      firstMonday = DateTime(
+        startDate.year,
+        startDate.month,
+        startDate.day,
+      ).subtract(Duration(days: startDate.weekday - 1));
+    } else {
+      final today = DateTime(now.year, now.month, now.day);
+      firstMonday = today.subtract(
+        Duration(days: (currentWeek - 1) * 7 + now.weekday - 1),
+      );
+    }
+
+    var notificationId = 20000;
+    for (final course in schedule.courses) {
+      final key = CourseReminderStore.keyOf(schedule.semester, course);
+      final minutesBefore = reminders[key];
+      if (minutesBefore == null) continue;
+      final startTime = sectionTimes[course.startSection];
+      if (startTime == null) continue;
+      final parts = startTime.$1.split(':');
+      if (parts.length != 2) continue;
+      final hour = int.tryParse(parts[0]) ?? 0;
+      final minute = int.tryParse(parts[1]) ?? 0;
+
+      for (final week in course.weeks) {
+        if (notificationId >= 30000) break;
+        final date = firstMonday.add(
+          Duration(days: (week - 1) * 7 + course.weekday - 1),
+        );
+        final notifyTime = DateTime(
+          date.year,
+          date.month,
+          date.day,
+          hour,
+          minute,
+        ).subtract(Duration(minutes: minutesBefore));
+        if (!notifyTime.isAfter(now)) continue;
+        await _scheduleNotification(
+          id: notificationId++,
+          title: '课程提醒',
+          body:
+              '${course.name} 将在 $minutesBefore 分钟后开始\n📍 ${course.location ?? '未知地点'}'
+              '${course.teacher != null ? ' · ${course.teacher}' : ''}',
+          scheduledTime: notifyTime,
+          payload: course.name,
+        );
+      }
+    }
+    debugPrint('共安排了 ${notificationId - 20000} 个单门课提醒');
+    return notificationId - 20000;
   }
 
   /// 安排单个通知

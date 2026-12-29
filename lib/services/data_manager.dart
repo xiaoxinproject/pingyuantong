@@ -11,6 +11,7 @@ import 'jwxt_service.dart';
 import 'widget_service.dart';
 import 'notification_service.dart';
 import 'course_edit_store.dart';
+import 'course_reminder_store.dart';
 
 /// 数据加载状态
 enum LoadingState { idle, loading, loaded, error }
@@ -371,6 +372,29 @@ class DataManager extends ChangeNotifier {
     await _updateWidget();
   }
 
+  /// 给一门课开启/关闭单独提醒，返回已安排的提醒条数
+  Future<int> setCourseReminder(Course course, int? minutesBefore) async {
+    if (minutesBefore == null) {
+      await CourseReminderStore.removeReminder(_schedule?.semester, course);
+    } else {
+      await CourseReminderStore.setReminder(
+        _schedule?.semester,
+        course,
+        minutesBefore,
+      );
+    }
+    if (_schedule == null) return 0;
+    try {
+      return await NotificationService().schedulePerCourseReminders(
+        schedule: _schedule!,
+        currentWeek: _currentWeek,
+      );
+    } catch (e) {
+      debugPrint('安排单门课提醒失败: $e');
+      return 0;
+    }
+  }
+
   /// 从缓存加载成绩
   Future<bool> _loadGradesFromCache() async {
     try {
@@ -498,6 +522,10 @@ class DataManager extends ChangeNotifier {
     if (_schedule == null) return;
     try {
       await NotificationService().scheduleCourseNotifications(
+        schedule: _schedule!,
+        currentWeek: _currentWeek,
+      );
+      await NotificationService().schedulePerCourseReminders(
         schedule: _schedule!,
         currentWeek: _currentWeek,
       );
