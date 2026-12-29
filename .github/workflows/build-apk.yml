@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -34,6 +37,7 @@ jobs:
       - name: Rename APK
         run: |
           VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: *//' | cut -d+ -f1)
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
           mv build/app/outputs/flutter-apk/app-release.apk "pingyuantong-v${VERSION}-arm64.apk"
           ls -lh pingyuantong-*.apk
 
@@ -42,3 +46,15 @@ jobs:
           name: pingyuantong-apk
           path: pingyuantong-*.apk
           retention-days: 30
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: 萍苑通 v${{ env.VERSION }}
+          body: |
+            萍苑通（萍乡学院校园服务应用）Android 安装包，arm64。
+
+            - 课表 / 成绩查询（萍乡学院教务系统）
+            - 当前为 debug 签名，安装时系统可能提示风险，选继续安装即可
+          files: pingyuantong-*.apk
