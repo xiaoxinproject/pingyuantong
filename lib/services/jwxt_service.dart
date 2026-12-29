@@ -168,6 +168,18 @@ class JwxtService {
       final match = pattern.firstMatch(html);
       if (match != null) return match.group(1)!.trim();
     }
+    // 兜底：剥掉标签后找含错误关键词的短句，方便定位服务器原话
+    final text = html
+        .replaceAll(RegExp(r'<script[\s\S]*?</script>'), ' ')
+        .replaceAll(RegExp(r'<style[\s\S]*?</style>'), ' ')
+        .replaceAll(RegExp(r'<[^>]+>'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ');
+    final fallback = RegExp(r'([^。；;]{0,30}(错误|失败|不正确|异常|锁定)[^。；;]{0,10})')
+        .firstMatch(text);
+    if (fallback != null) {
+      final msg = fallback.group(1)!.trim();
+      if (msg.isNotEmpty && msg.length <= 40) return msg;
+    }
     return '登录失败，请检查账号密码';
   }
 
@@ -254,10 +266,8 @@ class JwxtService {
       // 网络问题与验证码无关，直接返回
       return first;
     }
-    if (first is LoginFailure && !first.message.contains('验证码')) {
-      // 账号密码类错误，不再重试
-      return first;
-    }
+    // 其余失败（包括服务器要求验证码但提示不明确）都走验证码识别重试，
+    // 识别不出来最后转手动输入。
 
     for (var attempt = 1; attempt <= maxRetry; attempt++) {
       onProgress?.call('正在识别验证码 ($attempt/$maxRetry)...');
@@ -271,9 +281,7 @@ class JwxtService {
         captcha: captcha,
       );
       if (result is LoginSuccess) return result;
-      if (result is LoginFailure && !result.message.contains('验证码')) {
-        return result;
-      }
+      // 带验证码仍失败就继续换一张识别，最后转手动输入
     }
 
     final image = await getCaptchaImage();
