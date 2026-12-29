@@ -89,8 +89,8 @@ class JwxtService {
     _dio = Dio(
       BaseOptions(
         baseUrl: baseUrl,
-        connectTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(seconds: 15),
+        connectTimeout: const Duration(seconds: 30),
+        receiveTimeout: const Duration(seconds: 30),
         followRedirects: true,
         validateStatus: (status) => status != null && status < 500,
         headers: {
@@ -177,39 +177,62 @@ class JwxtService {
     required String password,
     required String captcha,
   }) async {
-    try {
-      // 1. GET 登录页：拿 cookie + RSA 公钥
-      final loginPage = await _dio.get<String>('/admin/login');
-      final modulus = _parseModulus(loginPage.data ?? '') ?? _fallbackModulus;
-
-      // 2. POST 登录表单
-      final response = await _dio.post<String>(
-        '/admin/login',
-        data: {
-          'username': username,
-          'password': _rsaEncrypt(password, modulus),
-          'jcaptchaCode': captcha,
-        },
-        options: Options(contentType: Headers.formUrlEncodedContentType),
-      );
-      final body = response.data ?? '';
-      final finalPath = response.realUri.path;
-
-      if (finalPath.contains('/admin/login') || _looksLikeLoginPage(body)) {
-        _isLoggedIn = false;
-        return LoginFailure(_extractErrorMessage(body));
+    // 学校 DNS/网络偶发缓慢，连接类错误自动重试几次
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await _loginOnce(
+          username: username,
+          password: password,
+          captcha: captcha,
+        );
+      } on DioException catch (e) {
+        final retryable = e.type == DioExceptionType.connectionTimeout ||
+            e.type == DioExceptionType.connectionError ||
+            e.type == DioExceptionType.sendTimeout ||
+            e.type == DioExceptionType.receiveTimeout;
+        if (!retryable || attempt == 3) {
+          return LoginFailure('网络连接教务系统超时，请检查网络后重试（可切换 Wi-Fi/流量）');
+        }
+        await Future<void>.delayed(Duration(seconds: attempt * 2));
+      } catch (e) {
+        return LoginFailure('登录失败：$e');
       }
-
-      _isLoggedIn = true;
-      _currentUser = User(studentId: username);
-      // 顺带从课表页补姓名与当前学期（失败不影响登录）
-      await _refreshUserFromSchedulePage();
-      return LoginSuccess(_currentUser!);
-    } on DioException catch (e) {
-      return LoginFailure('网络错误：${e.message ?? e.type.name}');
-    } catch (e) {
-      return LoginFailure('登录失败：$e');
     }
+    return LoginFailure('网络连接教务系统超时，请检查网络后重试');
+  }
+
+  Future<LoginResult> _loginOnce({
+    required String username,
+    required String password,
+    required String captcha,
+  }) async {
+    // 1. GET 登录页：拿 cookie + RSA 公钥
+    final loginPage = await _dio.get<String>('/admin/login');
+    final modulus = _parseModulus(loginPage.data ?? '') ?? _fallbackModulus;
+
+    // 2. POST 登录表单
+    final response = await _dio.post<String>(
+      '/admin/login',
+      data: {
+        'username': username,
+        'password': _rsaEncrypt(password, modulus),
+        'jcaptchaCode': captcha,
+      },
+      options: Options(contentType: Headers.formUrlEncodedContentType),
+    );
+    final body = response.data ?? '';
+    final finalPath = response.realUri.path;
+
+    if (finalPath.contains('/admin/login') || _looksLikeLoginPage(body)) {
+      _isLoggedIn = false;
+      return LoginFailure(_extractErrorMessage(body));
+    }
+
+    _isLoggedIn = true;
+    _currentUser = User(studentId: username);
+    // 顺带从课表页补姓名与当前学期（失败不影响登录）
+    await _refreshUserFromSchedulePage();
+    return LoginSuccess(_currentUser!);
   }
 
   /// 自动登录：先空验证码登录；若疑似需要验证码，用 OCR 识别重试；
@@ -227,9 +250,11 @@ class JwxtService {
       captcha: '',
     );
     if (first is LoginSuccess) return first;
-    if (first is LoginFailure &&
-        !first.message.contains('验证码') &&
-        !first.message.contains('网络')) {
+    if (first is LoginFailure && first.message.contains('网络')) {
+      // 网络问题与验证码无关，直接返回
+      return first;
+    }
+    if (first is LoginFailure && !first.message.contains('验证码')) {
       // 账号密码类错误，不再重试
       return first;
     }
