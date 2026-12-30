@@ -12,6 +12,7 @@ import '../services/services.dart';
 import 'account_manage_screen.dart';
 import 'lexiaotong_screen.dart';
 import 'wanxiao_water_screen.dart';
+import 'wanxiao_shower_screen.dart';
 import 'library_seat_screen.dart';
 import 'schedule_screen.dart' show CourseColors;
 import 'update_dialog.dart';
@@ -857,6 +858,10 @@ class _HomeScreenState extends State<HomeScreen>
 
                           // 乐校通热水卡片
                           const LexiaotongHomeCard(),
+                          const SizedBox(height: 14),
+
+                          // 完美校园水卡卡片（洗浴，独立入口）
+                          const WanxiaoShowerHomeCard(),
                           const SizedBox(height: 14),
 
                           // 今日课程标题

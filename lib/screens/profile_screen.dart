@@ -4,6 +4,7 @@ library;
 
 import 'lexiaotong_screen.dart';
 import 'wanxiao_water_screen.dart';
+import 'wanxiao_shower_screen.dart';
 import 'library_seat_screen.dart';
 import 'pdd_pickup_screen.dart';
 import 'package:flutter/material.dart';
@@ -549,6 +550,25 @@ class _ProfileScreenState extends State<ProfileScreen>
               context,
               MaterialPageRoute(
                 builder: (context) => const WanxiaoWaterSettingsScreen(),
+              ),
+            ),
+          ),
+          Divider(
+            height: 1,
+            indent: 16,
+            endIndent: 16,
+            color: colorScheme.outline.withValues(alpha: 0.1),
+          ),
+          _buildSettingItem(
+            theme,
+            colorScheme,
+            Icons.shower_outlined,
+            '完美校园水卡',
+            '洗浴登录同步',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const WanxiaoShowerSettingsScreen(),
               ),
             ),
           ),

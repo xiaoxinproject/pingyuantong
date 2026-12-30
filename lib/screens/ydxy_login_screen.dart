@@ -23,7 +23,17 @@ import 'account_manage_screen.dart';
 /// 首页，不猜 ecardFunc 缴费深链参数，缴费在官方页面内完成。
 /// 未配置 I萍院 账号时引导去账号管理配置；会话缺失但已配置
 /// 时先自动登录一次。
-Future<void> openEcardPage(BuildContext context) async {
+Future<void> openEcardPage(
+  BuildContext context, {
+  String title = '一卡通',
+
+  /// 登录落地 ecardh5 首页后自动跳转的地址（如校园卡充值页）。
+  String? afterLoginUrl,
+
+  /// 自动点「用水消费」进入用水服务页并捕获水卡 token
+  /// （完美校园水卡登录同步用，token 只回传给调用方存本机）。
+  void Function(String token)? onShowerToken,
+}) async {
   final YdxyService service = YdxyService();
   final AccountManager accountManager = AccountManager();
   await accountManager.init();
@@ -81,7 +91,9 @@ Future<void> openEcardPage(BuildContext context) async {
     context,
     MaterialPageRoute<void>(
       builder: (_) => _YdxyWebScreen(
-        title: '一卡通',
+        title: title,
+        afterLoginUrl: afterLoginUrl,
+        onShowerToken: onShowerToken,
         entry: entry,
         url: target.url,
         kind: target.kind,
@@ -601,6 +613,12 @@ class _YdxyWebScreen extends StatefulWidget {
   /// 原生 WebView 同样携带），重定向后仍可被服务器读取。
   final Map<String, String> cookieValues;
 
+  /// 登录落地后自动跳转（如校园卡充值页）。
+  final String? afterLoginUrl;
+
+  /// 水卡登录同步：捕获 ncap token 后回调（只存本机）。
+  final void Function(String token)? onShowerToken;
+
   const _YdxyWebScreen({
     required this.title,
     required this.url,
@@ -608,6 +626,8 @@ class _YdxyWebScreen extends StatefulWidget {
     this.kind = '',
     this.headers = const {},
     this.cookieValues = const {},
+    this.afterLoginUrl,
+    this.onShowerToken,
   });
 
   @override
@@ -618,6 +638,8 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
   InAppWebViewController? _controller;
   bool _loading = true;
   String? _loadError;
+  bool _afterLoginDone = false;
+  bool _showerTokenDone = false;
 
   /// 一卡通探测：跳转轨迹（凭证值已打码）。
   final List<String> _navTrail = <String>[];
@@ -865,6 +887,73 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
     );
   }
 
+  /// 完美校园水卡登录同步 / 充值直达：
+  /// - 落地 ecardh5 首页后：有 afterLoginUrl 则跳转（如充值页）；
+  ///   水卡同步则自动点「用水消费」进入 ncap 用水服务页；
+  /// - 到达 ncap 页后读 localStorage cloud-water-user-token
+  ///   （或 jwt cookie）回调，token 只存本机不外传。
+  Future<void> _handleShowerSync(
+    InAppWebViewController controller,
+    WebUri? url,
+  ) async {
+    final String host = url?.host ?? '';
+    if (host == 'ncap.pxu.edu.cn' &&
+        widget.onShowerToken != null &&
+        !_showerTokenDone) {
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      String token = '';
+      try {
+        final Object? value = await controller.evaluateJavascript(
+          source:
+              "localStorage.getItem('cloud-water-user-token') || ''",
+        );
+        token = value?.toString().replaceAll('"', '') ?? '';
+      } catch (_) {}
+      if (token.isEmpty) {
+        try {
+          final List<Cookie> cookies = await CookieManager.instance()
+              .getCookies(url: WebUri('https://ncap.pxu.edu.cn/'));
+          for (final Cookie cookie in cookies) {
+            if (cookie.name == 'jwt') token = cookie.value.toString();
+          }
+        } catch (_) {}
+      }
+      if (token.isNotEmpty && !_showerTokenDone) {
+        _showerTokenDone = true;
+        widget.onShowerToken!(token);
+      }
+      return;
+    }
+    if (host != 'ecardh5.17wanxiao.com' || _afterLoginDone) return;
+    if (widget.afterLoginUrl != null) {
+      _afterLoginDone = true;
+      await controller.loadUrl(
+        urlRequest: URLRequest(url: WebUri(widget.afterLoginUrl!)),
+      );
+    } else if (widget.onShowerToken != null) {
+      // 自动点「用水消费」；点不到就留给用户手动点，探测按钮仍可用。
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      try {
+        await controller.evaluateJavascript(
+          source: r'''
+(function(){
+  var els = document.querySelectorAll('*');
+  for (var i=0;i<els.length;i++){
+    if (els[i].children.length===0 &&
+        (els[i].textContent||'').trim()==='用水消费'){
+      var el = els[i];
+      for (var j=0;j<4 && el;j++){ el.click(); el = el.parentElement; }
+      return 'clicked';
+    }
+  }
+  return 'notfound';
+})()
+''',
+        );
+      } catch (_) {}
+    }
+  }
+
   /// 只展示 URL 的主机+路径，不展示 query（H5 拼参含登录态密文）。
   String get _displayUrl {
     final uri = Uri.tryParse(widget.url);
@@ -980,6 +1069,7 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
                       );
                     }
                     if (mounted) setState(() => _loading = false);
+                    await _handleShowerSync(controller, url);
                   },
                   onUpdateVisitedHistory: (_, url, _) {
                     _recordNav(url?.toString());
