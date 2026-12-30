@@ -35,11 +35,11 @@ class YdxySession {
   /// 在响应缺 userId 时回退到登录输入）。
   final String loginUserId;
 
-  /// 登录响应解密出的完整 user JSON 原文。意见通 H5 公开 JS
-  /// 证实：业务接口 Access-Token = AES-ECB(user JSON 原文,
-  /// 协商密钥)，不是重构的字段子集——字段缺失/多余都会被
-  /// 服务器判「用户未登录」[1000]。老版本会话没有原文，
-  /// 需重新登录补齐。
+  /// 登录响应解密出的完整 user JSON 原文，仅本地保存供用户
+  /// 信息展示，绝不进请求头：真机实测原文长达 20212 字
+  /// （avatar 等大字段），加密后作 Access-Token 头触发
+  /// nginx「400 Request Header Or Cookie Too Large」。
+  /// Access-Token 与 H5 user_parm 都用构造的字段子集。
   final String rawUserJson;
 
   const YdxySession({
@@ -94,9 +94,17 @@ class YdxySession {
   /// PXXY 是应用中心报 [1000] 用户未登录的头号嫌疑。响应缺失
   /// 时才兜底登录代码 PXXY。
   String get xxdm {
-    final fromInfo = _pick(['schoolId', 'xxdm', 'schoolCode']);
+    // 实测登录响应字段：schoolId 与 lyyd3_school_id 并存，
+    // 优先 schoolId，缺失用 lyyd3_school_id，再兜底 PXXY。
+    final fromInfo = _pick([
+      'schoolId',
+      'lyyd3_school_id',
+      'xxdm',
+      'schoolCode',
+    ]);
     return fromInfo.isNotEmpty ? fromInfo : YdxyService._schoolId;
   }
+
   String get name => _pick(['userName', 'xm', 'name']);
   String get className => _pick(['className']);
   String get department => _pick(['department']);
@@ -151,6 +159,10 @@ class YdxyApiResult {
   final dynamic data;
   final String rawText;
 
+  /// HTTP 状态码（网络错误为 null）。400 可能是请求头超限，
+  /// 调用方据此降级 Access-Token 重试。
+  final int? httpStatus;
+
   /// 非敏感调试信息：请求路径、Access-Token 头字段取值
   /// （sessionKey 只记长度）、响应 code/msg。供原始数据页排查，
   /// 绝不包含密码、完整 sessionKey 或 AES 密钥。
@@ -162,6 +174,7 @@ class YdxyApiResult {
     this.msg = '',
     this.data,
     this.rawText = '',
+    this.httpStatus,
     this.debugText = '',
   });
 
@@ -272,14 +285,15 @@ class YdxyService {
   }) {
     final aesKey = base64Decode(session.aesKeyB64);
     return {
-      // 有登录原文就加密原文（H5 JS 证实的协议）；老会话无原文
-      // 时退回字段子集，页面会触发重新登录补齐原文。
+      // Access-Token = 字段子集 JSON 加密（实测字段名：
+      // session_key/userId/userType/schoolId）。切勿用登录
+      // 原文：20212 字含 avatar，加密后头超限 nginx 400。
+      // 此前子集版 allList 曾成功拉到 164 条，[1000] 应是
+      // 迁移老会话失效而非子集本身。
       'Access-Token': _AesEcb.encryptText(
-        session.rawUserJson.isNotEmpty
-            ? session.rawUserJson
-            : jsonEncode(_headJson(session)),
+        jsonEncode(_headJson(session)),
         aesKey,
-      ),
+      ).trim(),
       if (includeUserAuthType) 'userAuthType': 'YDXY',
       'Unique-Code': session.onlyCode,
       'AppType': 'ydxy',
@@ -294,6 +308,7 @@ class YdxyService {
     String code = '',
     String msg = '',
     int? httpStatus,
+    String responseSnippet = '',
   }) {
     final head = _headJson(session);
     return [
@@ -305,7 +320,9 @@ class YdxyService {
       '请求头：Access-Token'
           '${includeUserAuthType ? ' + userAuthType: YDXY' : ''}'
           ' + Unique-Code(长度${session.onlyCode.length}) + AppType: ydxy',
-      'Access-Token 来源：${session.rawUserJson.isNotEmpty ? '登录响应 user JSON 原文(${session.rawUserJson.length}字)' : '字段子集(老会话无原文，需重新登录)'}',
+      'Access-Token 来源：字段子集 JSON（登录原文${session.rawUserJson.length}字不进请求头）'
+          '，加密后头长度=${_authHeaders(session, includeUserAuthType: includeUserAuthType)['Access-Token']!.length}',
+      if (responseSnippet.isNotEmpty) '响应体片段：$responseSnippet',
       '登录响应字段名：${session.userInfo.keys.join(', ')}',
       if (httpStatus != null) 'HTTP 状态：$httpStatus',
       '响应 code=$code msg=$msg',
@@ -450,12 +467,17 @@ class YdxyService {
     } catch (_) {
       final code = '${response.statusCode ?? ''}';
       final msg = '服务器响应异常（HTTP ${response.statusCode}）';
+      final collapsed = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final snippet = collapsed.length > 200
+          ? collapsed.substring(0, 200)
+          : collapsed;
       return YdxyApiResult(
         ok: false,
         code: code,
         msg: msg,
         rawText: text,
-        debugText: debugFor?.call(code, msg) ?? '',
+        httpStatus: response.statusCode,
+        debugText: '${debugFor?.call(code, msg) ?? ''}\n响应体片段：$snippet',
       );
     }
     final code = envelope['code']?.toString() ?? '';
@@ -493,6 +515,7 @@ class YdxyService {
       msg: msg,
       data: data,
       rawText: rawText,
+      httpStatus: response.statusCode,
       debugText: debugFor?.call(code, msg) ?? '',
     );
   }
@@ -523,17 +546,28 @@ class YdxyService {
 
   /// 应用 H5 入口拼参。意见通 H5 公开静态 JS 分析证实：入口
   /// 形如 /h5_separation/<应用>/index.html?<密文>，整个 query
-  /// 是 AES-128-ECB/Pkcs7 加密的 user_parm（即登录响应 user
-  /// JSON 原文），固定密钥为 JS 中 userInfoAeskey 解码后的
+  /// 是 AES-128-ECB/Pkcs7 加密的 user_parm（原生构造的字段
+  /// 子集，非登录原文），固定密钥为 JS 中 userInfoAeskey 解码后的
   /// 16 字符。H5 解密后自己协商密钥，Access-Token 同样是
   /// user JSON 原文加密。不同 H5 应用可能用不同固定密钥，
   /// 先按意见通实现，真机验证报修等是否同密钥。
   String h5UrlWithUserParm(String url, YdxySession session) {
-    if (session.rawUserJson.isEmpty) return url;
     if (!url.contains('/h5_separation/')) return url;
     if (url.contains('?')) return url;
+    // user_parm 用构造子集：五字段外加 userName/schoolName/
+    // identity 等小字段供 H5 显示，严禁 avatar 等大字段，
+    // 总长控制在 1KB 内（原文 20212 字拼 URL 同样会爆）。
+    final parm = <String, dynamic>{
+      ..._headJson(session),
+      if (session.name.isNotEmpty) 'userName': session.name,
+      if (session.schoolName.isNotEmpty) 'schoolName': session.schoolName,
+      if ((session.userInfo['identity']?.toString() ?? '').isNotEmpty)
+        'identity': session.userInfo['identity'].toString(),
+    };
+    var parmJson = jsonEncode(parm);
+    if (parmJson.length > 1024) parmJson = jsonEncode(_headJson(session));
     final cipher = _AesEcb.encryptText(
-      session.rawUserJson,
+      parmJson,
       Uint8List.fromList(utf8.encode('VlMmI3NDAtNTZjMi')),
     );
     return '$url?${Uri.encodeComponent(cipher)}';
@@ -715,7 +749,10 @@ class YdxyService {
       final isAppListEntry =
           _pickString(node, ['YYMC']).isNotEmpty ||
           _pickString(node, ['YYID']).isNotEmpty;
-      if (url.isEmpty && icon.isEmpty && childLists.isEmpty && !isAppListEntry) {
+      if (url.isEmpty &&
+          icon.isEmpty &&
+          childLists.isEmpty &&
+          !isAppListEntry) {
         // 只有名字、没链接没图标，多半是中间节点，继续往下找
         for (final value in node.values) {
           if (value is Map || value is List) walk(value, group, depth + 1);
