@@ -12,7 +12,8 @@
 ///     响应 data AES 解密得用户信息（含 session_key）。
 ///
 /// 会话（AES 密钥 / onlyCode / sessionKey / 用户信息）只存本机
-/// SharedPreferences；密码绝不存储、不写日志。
+/// SharedPreferences；本服务不存储密码、不写敏感日志（密码由
+/// 账号管理与教务/学习通一致存本机用于自动登录）。
 library;
 
 import 'dart:convert';
@@ -29,23 +30,65 @@ class YdxySession {
   final String sessionKey;
   final Map<String, dynamic> userInfo;
 
+  /// 登录时输入的学号。登录响应若不含 userId 字段，业务接口
+  /// Access-Token 头的 userId 用它兜底（参考 LysoftClient 同样
+  /// 在响应缺 userId 时回退到登录输入）。
+  final String loginUserId;
+
   const YdxySession({
     required this.aesKeyB64,
     required this.onlyCode,
     required this.sessionKey,
     required this.userInfo,
+    this.loginUserId = '',
   });
 
   String _pick(List<String> keys) {
     for (final key in keys) {
       final value = userInfo[key]?.toString().trim() ?? '';
-      if (value.isNotEmpty) return value;
+      if (value.isNotEmpty && value != 'null') return value;
     }
     return '';
   }
 
-  String get userId => _pick(['userId']);
-  String get userType => _pick(['userType']);
+  String get userId {
+    final fromInfo = _pick([
+      'userId',
+      'user_id',
+      'xh',
+      'studentId',
+      'account',
+      'username',
+    ]);
+    return fromInfo.isNotEmpty ? fromInfo : loginUserId;
+  }
+
+  String get userType {
+    final fromInfo = _pick([
+      'userType',
+      'user_type',
+      'type',
+      'rylx',
+      'userKind',
+    ]);
+    if (fromInfo.isNotEmpty) return fromInfo;
+    // 参考项目实测登录响应 userType=1 表示学生，roleId/jsid 为
+    // student。萍乡响应若缺 userType 但角色表明是学生，按 1 兜底；
+    // 角色不明时不猜，留空并在原始数据调试信息中暴露。
+    final role = _pick(['roleId', 'jsid', 'role', 'roleName']).toLowerCase();
+    if (role.contains('student') || role.contains('学生')) return '1';
+    return '';
+  }
+
+  /// 业务接口 Access-Token 头的 xxdm。注意它不等于登录用的
+  /// schoolId：参考项目实测登录 schoolId=SDCJ，而响应 schoolId
+  /// 是另一套代码（sdcjxy），后续 xxdm 必须用响应值。此前写死
+  /// PXXY 是应用中心报 [1000] 用户未登录的头号嫌疑。响应缺失
+  /// 时才兜底登录代码 PXXY。
+  String get xxdm {
+    final fromInfo = _pick(['schoolId', 'xxdm', 'schoolCode']);
+    return fromInfo.isNotEmpty ? fromInfo : YdxyService._schoolId;
+  }
   String get name => _pick(['userName', 'xm', 'name']);
   String get className => _pick(['className']);
   String get department => _pick(['department']);
@@ -58,6 +101,7 @@ class YdxySession {
     'onlyCode': onlyCode,
     'sessionKey': sessionKey,
     'userInfo': userInfo,
+    'loginUserId': loginUserId,
   };
 
   factory YdxySession.fromJson(Map<String, dynamic> json) => YdxySession(
@@ -65,6 +109,7 @@ class YdxySession {
     onlyCode: json['onlyCode']?.toString() ?? '',
     sessionKey: json['sessionKey']?.toString() ?? '',
     userInfo: Map<String, dynamic>.from((json['userInfo'] as Map?) ?? const {}),
+    loginUserId: json['loginUserId']?.toString() ?? '',
   );
 }
 
@@ -96,16 +141,24 @@ class YdxyApiResult {
   final dynamic data;
   final String rawText;
 
+  /// 非敏感调试信息：请求路径、Access-Token 头字段取值
+  /// （sessionKey 只记长度）、响应 code/msg。供原始数据页排查，
+  /// 绝不包含密码、完整 sessionKey 或 AES 密钥。
+  final String debugText;
+
   const YdxyApiResult({
     required this.ok,
     this.code = '',
     this.msg = '',
     this.data,
     this.rawText = '',
+    this.debugText = '',
   });
 
-  /// 会话失效（密钥/onlyCode 失效或未授权），需要重新登录。
-  bool get sessionDead => code == '0006' || code == '401' || code == '403';
+  /// 会话失效（密钥/onlyCode 失效、未授权或被挤下线），需要重新登录。
+  /// 1000 为萍乡服务器实测的「用户未登录」。
+  bool get sessionDead =>
+      code == '0006' || code == '401' || code == '403' || code == '1000';
 
   String get errorText => code.isEmpty ? msg : '[$code] $msg';
 }
@@ -184,21 +237,56 @@ class YdxyService {
 
   // ---------------------------------------------------------- 通用调用
 
-  Map<String, String> _authHeaders(YdxySession session) {
+  Map<String, String> _headJson(YdxySession session) => {
+    'clientVersion': _clientVersion,
+    'sessionKey': session.sessionKey,
+    'userId': session.userId,
+    'userType': session.userType,
+    'xxdm': session.xxdm,
+  };
+
+  /// 业务请求头。抓包实测：mobileapi_ydxy 接口只有
+  /// Access-Token + Unique-Code + AppType；ly-pd-mb 待办接口
+  /// 额外带 userAuthType: YDXY。按实测分别组装，不多带。
+  Map<String, String> _authHeaders(
+    YdxySession session, {
+    required bool includeUserAuthType,
+  }) {
     final aesKey = base64Decode(session.aesKeyB64);
-    final head = {
-      'clientVersion': _clientVersion,
-      'sessionKey': session.sessionKey,
-      'userId': session.userId,
-      'userType': session.userType,
-      'xxdm': _schoolId,
-    };
     return {
-      'Access-Token': _AesEcb.encryptText(jsonEncode(head), aesKey),
-      'userAuthType': 'YDXY',
+      'Access-Token': _AesEcb.encryptText(
+        jsonEncode(_headJson(session)),
+        aesKey,
+      ),
+      if (includeUserAuthType) 'userAuthType': 'YDXY',
       'Unique-Code': session.onlyCode,
       'AppType': 'ydxy',
     };
+  }
+
+  String _debugText(
+    YdxySession session,
+    String method,
+    String path, {
+    required bool includeUserAuthType,
+    String code = '',
+    String msg = '',
+    int? httpStatus,
+  }) {
+    final head = _headJson(session);
+    return [
+      '请求：$method $path',
+      'Access-Token 头字段：clientVersion=${head['clientVersion']} '
+          'userId=${head['userId']} userType=${head['userType']} '
+          'xxdm=${head['xxdm']} '
+          'sessionKey长度=${session.sessionKey.length}',
+      '请求头：Access-Token'
+          '${includeUserAuthType ? ' + userAuthType: YDXY' : ''}'
+          ' + Unique-Code(长度${session.onlyCode.length}) + AppType: ydxy',
+      '登录响应字段名：${session.userInfo.keys.join(', ')}',
+      if (httpStatus != null) 'HTTP 状态：$httpStatus',
+      '响应 code=$code msg=$msg',
+    ].join('\n');
   }
 
   /// 调用 mobileapi_ydxy 加密接口。path 形如 '/api/app/allList'。
@@ -221,14 +309,36 @@ class YdxyService {
           method: method,
           headers: <String, dynamic>{
             'User-Agent': 'okhttp/3.12.0',
-            ..._authHeaders(session),
+            ..._authHeaders(session, includeUserAuthType: false),
           },
           contentType: method == 'GET' ? null : 'text/plain; charset=utf-8',
         ),
       );
-      return _parseEnvelope(response, aesKey: aesKey);
+      return _parseEnvelope(
+        response,
+        aesKey: aesKey,
+        debugFor: (code, msg) => _debugText(
+          session,
+          method,
+          '/mobileapi_ydxy$path',
+          includeUserAuthType: false,
+          code: code,
+          msg: msg,
+          httpStatus: response.statusCode,
+        ),
+      );
     } on DioException catch (e) {
-      return YdxyApiResult(ok: false, msg: '网络错误：${e.message ?? e.type.name}');
+      return YdxyApiResult(
+        ok: false,
+        msg: '网络错误：${e.message ?? e.type.name}',
+        debugText: _debugText(
+          session,
+          method,
+          '/mobileapi_ydxy$path',
+          includeUserAuthType: false,
+          msg: '网络错误 ${e.type.name}',
+        ),
+      );
     } catch (e) {
       return YdxyApiResult(ok: false, msg: '请求异常：$e');
     }
@@ -250,14 +360,36 @@ class YdxyService {
           method: 'POST',
           headers: <String, dynamic>{
             'User-Agent': 'okhttp/3.12.0',
-            ..._authHeaders(session),
+            ..._authHeaders(session, includeUserAuthType: true),
           },
           contentType: 'application/json',
         ),
       );
-      return _parseEnvelope(response, aesKey: base64Decode(session.aesKeyB64));
+      return _parseEnvelope(
+        response,
+        aesKey: base64Decode(session.aesKeyB64),
+        debugFor: (code, msg) => _debugText(
+          session,
+          'POST',
+          '/ly-pd-mb/todo/api/todo/client/list',
+          includeUserAuthType: true,
+          code: code,
+          msg: msg,
+          httpStatus: response.statusCode,
+        ),
+      );
     } on DioException catch (e) {
-      return YdxyApiResult(ok: false, msg: '网络错误：${e.message ?? e.type.name}');
+      return YdxyApiResult(
+        ok: false,
+        msg: '网络错误：${e.message ?? e.type.name}',
+        debugText: _debugText(
+          session,
+          'POST',
+          '/ly-pd-mb/todo/api/todo/client/list',
+          includeUserAuthType: true,
+          msg: '网络错误 ${e.type.name}',
+        ),
+      );
     } catch (e) {
       return YdxyApiResult(ok: false, msg: '请求异常：$e');
     }
@@ -266,17 +398,21 @@ class YdxyService {
   YdxyApiResult _parseEnvelope(
     Response<String> response, {
     required Uint8List aesKey,
+    String Function(String code, String msg)? debugFor,
   }) {
     final text = response.data ?? '';
     Map<String, dynamic> envelope;
     try {
       envelope = Map<String, dynamic>.from(jsonDecode(text) as Map);
     } catch (_) {
+      final code = '${response.statusCode ?? ''}';
+      final msg = '服务器响应异常（HTTP ${response.statusCode}）';
       return YdxyApiResult(
         ok: false,
-        code: '${response.statusCode ?? ''}',
-        msg: '服务器响应异常（HTTP ${response.statusCode}）',
+        code: code,
+        msg: msg,
         rawText: text,
+        debugText: debugFor?.call(code, msg) ?? '',
       );
     }
     final code = envelope['code']?.toString() ?? '';
@@ -314,6 +450,7 @@ class YdxyService {
       msg: msg,
       data: data,
       rawText: rawText,
+      debugText: debugFor?.call(code, msg) ?? '',
     );
   }
 
@@ -687,6 +824,7 @@ class YdxyService {
         onlyCode: onlyCode,
         sessionKey: sessionKey,
         userInfo: userInfo,
+        loginUserId: userId,
       );
       await prefs.setString(_sessionKey, jsonEncode(session.toJson()));
       return YdxyLoginSuccess(session);

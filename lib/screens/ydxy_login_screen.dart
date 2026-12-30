@@ -3,8 +3,8 @@
 /// 未登录时输入学号与 I萍院 密码直连学校移动校园服务器登录；
 /// 登录后展示统一待办、应用中心（allList）、首页模块与图书馆
 /// 借阅数。接口返回结构未完全摸清，解析采用灵活提取，并保留
-/// 「原始数据」查看入口供真机反馈排查。密码只用于本次登录
-/// 请求，不保存；会话只存本机，退出即清除。
+/// 「原始数据」查看入口供真机反馈排查。密码与教务/学习通一致
+/// 只存本机账号管理用于自动登录；会话只存本机，退出即清除。
 library;
 
 import 'dart:convert';
@@ -28,15 +28,17 @@ class YdxyLoginScreen extends StatefulWidget {
 class _SectionState {
   bool loading = false;
   String? error;
+  String code = '';
   bool dead = false;
   String rawText = '';
+  String debugText = '';
   String summary = '';
 }
 
 class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
   final YdxyService _service = YdxyService();
   final AccountManager _accountManager = AccountManager();
-  bool _autoReloginTried = false;
+  String? _reloginError;
   final TextEditingController _userIdController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
 
@@ -168,22 +170,38 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     });
   }
 
-  Future<void> _loadHome(YdxySession session) async {
+  Future<void> _loadHome(
+    YdxySession session, {
+    bool allowRelogin = true,
+  }) async {
     await Future.wait([
       _loadTodos(session),
       _loadApps(session),
       _loadModules(session),
       _loadLibraryNum(session),
     ]);
-    // 会话失效且账号管理里存了密码：自动重登一次再刷新
-    if (_sessionDead && !_autoReloginTried) {
-      _autoReloginTried = true;
+    if (!mounted) return;
+    // 会话失效（含 [1000] 用户未登录）或待办 [500]：账号管理里
+    // 存了密码就自动重新登录一次再重试；没存密码时由失效卡片
+    // 引导去账号管理补填。手动刷新会再次允许重登。
+    final needRelogin = _sessionDead || _todoState.code == '500';
+    if (needRelogin && allowRelogin) {
       final config = _accountManager.activeAccount?.ydxy;
       if (config != null && config.password.isNotEmpty) {
         final result = await _service.login(config.username, config.password);
-        if (result is YdxyLoginSuccess && mounted) {
-          setState(() => _session = result.session);
-          await _loadHome(result.session);
+        if (!mounted) return;
+        if (result is YdxyLoginSuccess) {
+          setState(() {
+            _session = result.session;
+            _reloginError = null;
+          });
+          await _loadHome(result.session, allowRelogin: false);
+        } else if (result is YdxyLoginFailure) {
+          setState(() {
+            _reloginError = result.code.isEmpty
+                ? '自动重新登录失败：${result.message}'
+                : '自动重新登录失败：[${result.code}] ${result.message}';
+          });
         }
       }
     }
@@ -199,6 +217,8 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     setState(() {
       _todoState.loading = false;
       _todoState.rawText = result.rawText;
+      _todoState.debugText = result.debugText;
+      _todoState.code = result.code;
       _todoState.dead = result.sessionDead;
       _todoState.summary = YdxyService.summarizeStructure(result.data);
       if (result.ok) {
@@ -219,6 +239,8 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     setState(() {
       _appState.loading = false;
       _appState.rawText = result.rawText;
+      _appState.debugText = result.debugText;
+      _appState.code = result.code;
       _appState.dead = result.sessionDead;
       _appState.summary = YdxyService.summarizeStructure(result.data);
       if (result.ok) {
@@ -244,6 +266,8 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     setState(() {
       _moduleState.loading = false;
       _moduleState.rawText = result.rawText;
+      _moduleState.debugText = result.debugText;
+      _moduleState.code = result.code;
       _moduleState.dead = result.sessionDead;
       _moduleState.summary = YdxyService.summarizeStructure(result.data);
       if (result.ok) {
@@ -291,7 +315,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
             color: theme.colorScheme.primaryContainer.withValues(alpha: 0.4),
             child: Text(
               '移动校园：用 I萍院 账号直连学校服务器，'
-              '密码不保存，会话只存本机。',
+              '账号密码只存本机。',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -315,7 +339,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
                       padding: const EdgeInsets.all(16),
                       children: [
                         _buildSessionCard(theme, _session!),
-                        if (_sessionDead) ...[
+                        if (_sessionDead || _todoState.code == '500') ...[
                           const SizedBox(height: 16),
                           _buildSessionDeadCard(theme),
                         ],
@@ -372,7 +396,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
                     height: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   ),
-                if (state.rawText.isNotEmpty)
+                if (state.rawText.isNotEmpty || state.debugText.isNotEmpty)
                   TextButton(
                     onPressed: () => _openRaw(title, state),
                     child: const Text('原始数据'),
@@ -403,24 +427,60 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
           title: '$title · 原始数据',
           summary: state.summary,
           rawText: state.rawText,
+          debugText: state.debugText,
         ),
       ),
     );
   }
 
+  Future<void> _openAccountManage() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const AccountManageScreen()),
+    );
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _reloginError = null;
+      });
+      _init();
+    }
+  }
+
   Widget _buildSessionDeadCard(ThemeData theme) {
+    final config = _accountManager.activeAccount?.ydxy;
+    final hasPassword = config != null && config.password.isNotEmpty;
+    final message = _reloginError ??
+        (hasPassword
+            ? '登录已失效（可能被 I萍院 App 挤下线），自动重新登录后仍未恢复。'
+                  '可点右上角刷新重试，或退出后重新登录。'
+            : '登录已失效（可能被 I萍院 App 挤下线），且账号管理里没有保存 '
+                  'I萍院 密码，无法自动重新登录。请去账号管理补填 I萍院 '
+                  '密码，再回到本页即可自动恢复。');
     return Card(
       elevation: 0,
       color: theme.colorScheme.errorContainer.withValues(alpha: 0.5),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(Icons.lock_clock_outlined, color: theme.colorScheme.error),
-            const SizedBox(width: 8),
-            const Expanded(child: Text('登录已失效，请重新登录')),
-            FilledButton(onPressed: _logout, child: const Text('重新登录')),
+            Row(
+              children: [
+                Icon(Icons.lock_clock_outlined, color: theme.colorScheme.error),
+                const SizedBox(width: 8),
+                Expanded(child: Text(message)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (hasPassword)
+              FilledButton(onPressed: _logout, child: const Text('退出后重新登录'))
+            else
+              FilledButton(
+                onPressed: _openAccountManage,
+                child: const Text('去账号管理补填密码'),
+              ),
           ],
         ),
       ),
@@ -709,18 +769,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(
-              onPressed: () async {
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => const AccountManageScreen(),
-                  ),
-                );
-                if (mounted) {
-                  setState(() => _loading = true);
-                  _init();
-                }
-              },
+              onPressed: _openAccountManage,
               icon: const Icon(Icons.manage_accounts_outlined),
               label: const Text('去账号管理添加'),
             ),
@@ -806,10 +855,14 @@ class _RawDataScreen extends StatelessWidget {
   final String summary;
   final String rawText;
 
+  /// 非敏感请求调试信息（head 字段取值、响应 code/msg 等）。
+  final String debugText;
+
   const _RawDataScreen({
     required this.title,
     required this.summary,
     required this.rawText,
+    this.debugText = '',
   });
 
   @override
@@ -823,7 +876,15 @@ class _RawDataScreen extends StatelessWidget {
             icon: const Icon(Icons.copy_outlined),
             tooltip: '复制',
             onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: rawText));
+              await Clipboard.setData(
+                ClipboardData(
+                  text: [
+                    if (debugText.isNotEmpty) debugText,
+                    if (summary.isNotEmpty) '结构摘要：$summary',
+                    rawText,
+                  ].join('\n\n'),
+                ),
+              );
               if (context.mounted) {
                 ScaffoldMessenger.of(
                   context,
@@ -836,6 +897,10 @@ class _RawDataScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (debugText.isNotEmpty) ...[
+            SelectableText(debugText, style: theme.textTheme.bodyMedium),
+            const SizedBox(height: 12),
+          ],
           if (summary.isNotEmpty) ...[
             Text('结构摘要：$summary', style: theme.textTheme.bodyMedium),
             const SizedBox(height: 12),
