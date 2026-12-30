@@ -467,8 +467,24 @@ class YdxyService {
   static String _absoluteUrl(String url) {
     if (url.startsWith('//')) return 'http:$url';
     if (url.startsWith('/')) return '$_host$url';
+    // 抓包实测应用 H5 入口形如 h5_separation/<应用>/，与业务
+    // 接口同主机；相对路径补主机名。其它无斜杠的短字符串多半
+    // 是原生路由名，不当网页链接。
+    if (url.startsWith('h5_separation/') ||
+        url.startsWith('h5/') ||
+        url.contains('.html')) {
+      return '$_host/$url';
+    }
     return url;
   }
+
+  /// 打开应用 H5 时给 WebView 初始请求带的鉴权头（与原生一致）。
+  /// 抓包显示 H5 前端自带 ydxy 协议（自己走密钥协商、调加密
+  /// 接口），登录态具体经 JS bridge / URL 参数 / localStorage
+  /// 哪种方式由原生传入尚未确认；这里先带原生请求头保证入口
+  /// 能打开，注入方式待入口 HTML 抓包确认后再补，不要臆造协议。
+  Map<String, String> webAuthHeaders(YdxySession session) =>
+      _authHeaders(session, includeUserAuthType: true);
 
   /// 从未知结构递归提取应用条目：带 children 类列表的节点视为分组，
   /// 带名称且带链接/图标的节点视为应用。

@@ -674,10 +674,17 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       );
       return;
     }
+    final session = _session;
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => _YdxyWebScreen(title: entry.name, url: entry.url),
+        builder: (_) => _YdxyWebScreen(
+          title: entry.name,
+          url: entry.url,
+          headers: session == null
+              ? const {}
+              : _service.webAuthHeaders(session),
+        ),
       ),
     );
   }
@@ -916,11 +923,20 @@ class _RawDataScreen extends StatelessWidget {
 }
 
 /// 应用中心 H5 通用 WebView 页。
+///
+/// H5 前端自带 ydxy 加密协议，登录态注入方式（JS bridge /
+/// URL 参数 / localStorage）待抓包确认；目前初始请求带与原生
+/// 一致的鉴权头，页面若提示未登录属预期内的待适配项。
 class _YdxyWebScreen extends StatefulWidget {
   final String title;
   final String url;
+  final Map<String, String> headers;
 
-  const _YdxyWebScreen({required this.title, required this.url});
+  const _YdxyWebScreen({
+    required this.title,
+    required this.url,
+    this.headers = const {},
+  });
 
   @override
   State<_YdxyWebScreen> createState() => _YdxyWebScreenState();
@@ -948,7 +964,10 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
           if (_loading) const LinearProgressIndicator(minHeight: 2),
           Expanded(
             child: InAppWebView(
-              initialUrlRequest: URLRequest(url: WebUri(widget.url)),
+              initialUrlRequest: URLRequest(
+                url: WebUri(widget.url),
+                headers: widget.headers,
+              ),
               initialSettings: InAppWebViewSettings(
                 javaScriptEnabled: true,
                 domStorageEnabled: true,
