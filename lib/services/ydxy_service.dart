@@ -684,6 +684,47 @@ class YdxyService {
     return YdxyOpenTarget(entry.url, kind: '校外链接直开');
   }
 
+  /// 应用中心只保留的 8 个入口（小新决定，其余 allList 条目
+  /// 不展示）。按 I萍院 原生分类分组，顺序与原生一致。
+  static const List<(String, String, List<String>)> curatedApps = [
+    ('教务系统', '教学研究', ['教务系统', '新教务系统']),
+    ('移动迎新', '学生工作', ['移动迎新']),
+    ('智慧学工', '学生工作', ['智慧学工']),
+    ('心理健康平台', '学生工作', ['心理健康平台', '心理健康中心']),
+    ('事务中心', '学生工作', ['事务中心']),
+    ('一卡通', '生活服务', ['一卡通']),
+    ('维修申报', '生活服务', ['维修申报', '报修']),
+    ('意见通', '生活服务', ['意见通']),
+  ];
+
+  /// 从 allList 解析结果里挑出 8 个入口（借用其图标/原始
+  /// 字段），匹配不到的用硬编码入口兜底（打开方式走
+  /// [_knownLightUrls] 实测映射，不含任何凭证）。
+  static List<YdxyAppEntry> curatedAppEntries(List<YdxyAppEntry> parsed) {
+    return [
+      for (final (name, group, aliases) in curatedApps)
+        () {
+          for (final alias in aliases) {
+            for (final entry in parsed) {
+              if (entry.name.trim() == alias) {
+                return YdxyAppEntry(
+                  name: name,
+                  url: entry.url,
+                  icon: entry.icon,
+                  group: group,
+                  description: entry.description,
+                  sortOrder: entry.sortOrder,
+                  statusNote: entry.statusNote,
+                  raw: entry.raw,
+                );
+              }
+            }
+          }
+          return YdxyAppEntry(name: name, group: group);
+        }(),
+    ];
+  }
+
   /// 一卡通余额提取：优先 balance/ye 等字段，返回展示字符串。
   static String? extractBalance(dynamic data) {
     String? search(dynamic node, int depth) {

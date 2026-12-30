@@ -61,9 +61,6 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
   int? _libraryNum;
   String? _oneCardBalance;
 
-  /// 应用中心搜索词（allList 全量 164 条，靠搜索快速定位）。
-  String _appQuery = '';
-
   @override
   void initState() {
     super.initState();
@@ -267,9 +264,13 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       _appState.dead = result.sessionDead;
       _appState.summary = YdxyService.summarizeStructure(result.data);
       if (result.ok) {
-        _apps = YdxyService.parseAppEntries(result.data);
+        _apps = YdxyService.curatedAppEntries(
+          YdxyService.parseAppEntries(result.data),
+        );
       } else {
-        _appState.error = result.errorText;
+        // allList 拉不到也展示 8 个硬编码入口（打开方式为 HAR
+        // 实测映射）；会话失效仍由 dead 标记触发自动重登/横幅。
+        _apps = YdxyService.curatedAppEntries(const []);
       }
     });
   }
@@ -398,7 +399,6 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
                           title: '应用中心',
                           entries: _apps,
                           state: _appState,
-                          showSearch: true,
                         ),
                       ],
                     ),
@@ -581,7 +581,6 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     required String title,
     required List<YdxyAppEntry> entries,
     required _SectionState state,
-    bool showSearch = false,
   }) {
     if (entries.isEmpty) {
       return _sectionCard(
@@ -599,66 +598,23 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
         ),
       );
     }
-    final query = showSearch ? _appQuery.trim() : '';
-    final visible = query.isEmpty
-        ? entries
-        : entries
-              .where(
-                (entry) =>
-                    entry.name.contains(query) ||
-                    entry.group.contains(query) ||
-                    entry.description.contains(query),
-              )
-              .toList();
     final groups = <String, List<YdxyAppEntry>>{};
-    for (final entry in visible) {
+    for (final entry in entries) {
       groups.putIfAbsent(entry.group, () => []).add(entry);
     }
-    final linkCount = entries
-        .where((entry) => _service.openTarget(entry, _session) != null)
-        .length;
     return _sectionCard(
       theme,
-      title: '$title（${entries.length}）',
+      title: title,
       state: state,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '共 ${entries.length} 个 · $linkCount 个可打开链接 · '
-            '${entries.length - linkCount} 个未识别链接（点按看全部字段）',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          if (showSearch) ...[
-            const SizedBox(height: 8),
-            TextField(
-              decoration: const InputDecoration(
-                hintText: '搜索应用，如 维修申报 / 意见通 / 一卡通',
-                prefixIcon: Icon(Icons.search),
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (value) => setState(() => _appQuery = value),
-            ),
-          ],
-          if (visible.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                '没有匹配「$query」的应用',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
           for (final group in groups.entries) ...[
             if (group.key.isNotEmpty) ...[
               Padding(
                 padding: const EdgeInsets.only(top: 8, bottom: 4),
                 child: Text(
-                  '${group.key}（${group.value.length}）',
+                  group.key,
                   style: theme.textTheme.titleSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
