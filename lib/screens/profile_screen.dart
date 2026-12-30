@@ -691,23 +691,45 @@ class _ProfileScreenState extends State<ProfileScreen>
   }) {
     return InkWell(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          children: [
-            Icon(icon, size: 24, color: colorScheme.primary),
-            const SizedBox(width: 16),
-            Expanded(child: Text(title, style: theme.textTheme.bodyLarge)),
-            if (subtitle.isNotEmpty)
-              Text(
-                subtitle,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              Icon(icon, size: 24, color: colorScheme.primary),
+              const SizedBox(width: 16),
+              // 标题单行不换行、优先给足宽度，避免被右侧副标题挤成竖排。
+              Expanded(
+                flex: 2,
+                child: Text(
+                  title,
+                  style: theme.textTheme.bodyLarge,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-            const SizedBox(width: 8),
-            Icon(Icons.chevron_right, color: colorScheme.onSurfaceVariant),
-          ],
+              if (subtitle.isNotEmpty) ...[
+                const SizedBox(width: 12),
+                Flexible(
+                  flex: 3,
+                  child: Text(
+                    subtitle,
+                    textAlign: TextAlign.right,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 8),
+              Icon(Icons.chevron_right, color: colorScheme.onSurfaceVariant),
+            ],
+          ),
         ),
       ),
     );
