@@ -7,6 +7,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -779,12 +780,15 @@ class _WanxiaoWaterScreenState extends State<WanxiaoWaterScreen> {
                 color: colorScheme.onSurfaceVariant,
               ),
             ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: _showRaw,
-              icon: const Icon(Icons.data_object_outlined),
-              label: const Text('原始数据'),
-            ),
+            // 原始数据仅调试构建显示，正式版不展示。
+            if (kDebugMode) ...<Widget>[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _showRaw,
+                icon: const Icon(Icons.data_object_outlined),
+                label: const Text('原始数据'),
+              ),
+            ],
           ],
         ),
       ),
