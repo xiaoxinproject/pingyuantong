@@ -12,3 +12,4 @@ export 'account_manage_screen.dart';
 export 'xxt_work_screen.dart';
 export 'study_screen.dart';
 export 'xxt_sign_screen.dart';
+export 'ydxy_login_screen.dart';

@@ -15,3 +15,4 @@ export 'xxt_sign_service.dart';
 export 'schedule_import_export_service.dart';
 export 'course_edit_store.dart';
 export 'course_reminder_store.dart';
+export 'ydxy_service.dart';

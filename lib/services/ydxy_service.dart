@@ -1,0 +1,554 @@
+/// I萍院（萍乡学院移动校园）登录服务 —— 联奕 ydxy 移动门户协议。
+///
+/// 协议流程参考同厂商开源项目 SDCJ-CampusHub 的 LysoftClient
+/// （https://github.com/Scena-1145/SDCJ-CampusHub，MIT）：
+///  1. GET  /mobileapi_ydxy/open/security/asym/key（头 Asym-Key: public）
+///     取 RSA 公钥（base64 DER）；
+///  2. 随机生成 AES-128 密钥，RSA/PKCS1 加密 {"sk":"<aesKeyBase64>"}，
+///     POST 同地址（头 Asym-Key: private），响应 data 用该 AES 密钥
+///     AES/ECB/PKCS5 解密得 onlyCode；
+///  3. POST /mobileapi_ydxy/open/auth/login，请求体为 AES 加密的 JSON，
+///     Access-Token 头为 AES 加密的会话头 JSON，Unique-Code=onlyCode，
+///     响应 data AES 解密得用户信息（含 session_key）。
+///
+/// 会话（AES 密钥 / onlyCode / sessionKey / 用户信息）只存本机
+/// SharedPreferences；密码绝不存储、不写日志。
+library;
+
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// 已登录会话
+class YdxySession {
+  final String aesKeyB64;
+  final String onlyCode;
+  final String sessionKey;
+  final Map<String, dynamic> userInfo;
+
+  const YdxySession({
+    required this.aesKeyB64,
+    required this.onlyCode,
+    required this.sessionKey,
+    required this.userInfo,
+  });
+
+  String _pick(List<String> keys) {
+    for (final key in keys) {
+      final value = userInfo[key]?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    return '';
+  }
+
+  String get userId => _pick(['userId']);
+  String get userType => _pick(['userType']);
+  String get name => _pick(['userName', 'xm', 'name']);
+  String get className => _pick(['className']);
+  String get department => _pick(['department']);
+  String get schoolName => _pick(['schoolName']);
+  String get professionName => _pick(['professionName']);
+  String get grade => _pick(['grade']);
+
+  Map<String, dynamic> toJson() => {
+    'aesKeyB64': aesKeyB64,
+    'onlyCode': onlyCode,
+    'sessionKey': sessionKey,
+    'userInfo': userInfo,
+  };
+
+  factory YdxySession.fromJson(Map<String, dynamic> json) => YdxySession(
+    aesKeyB64: json['aesKeyB64']?.toString() ?? '',
+    onlyCode: json['onlyCode']?.toString() ?? '',
+    sessionKey: json['sessionKey']?.toString() ?? '',
+    userInfo: Map<String, dynamic>.from((json['userInfo'] as Map?) ?? const {}),
+  );
+}
+
+/// 登录结果
+sealed class YdxyLoginResult {
+  const YdxyLoginResult();
+}
+
+class YdxyLoginSuccess extends YdxyLoginResult {
+  final YdxySession session;
+  const YdxyLoginSuccess(this.session);
+}
+
+class YdxyLoginFailure extends YdxyLoginResult {
+  /// 服务器返回的 code（本地错误为空串）
+  final String code;
+
+  /// 错误说明，服务器 msg 原样带出方便排查
+  final String message;
+  const YdxyLoginFailure(this.message, {this.code = ''});
+}
+
+class YdxyService {
+  static const String _apiBase = 'http://ybg.pxc.jx.cn:8080/mobileapi_ydxy';
+  static const String _schoolId = 'PXXY';
+  static const String _clientVersion = '3.2.0';
+  static const String _sessionKey = 'ydxy_session';
+  static const String _deviceIdKey = 'ydxy_device_id';
+
+  final Dio _dio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(seconds: 20),
+      validateStatus: (_) => true,
+      responseType: ResponseType.plain,
+    ),
+  );
+
+  /// 读取本地已保存的会话，没有返回 null。
+  Future<YdxySession?> loadSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_sessionKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final session = YdxySession.fromJson(
+        Map<String, dynamic>.from(jsonDecode(raw) as Map),
+      );
+      return session.sessionKey.isEmpty ? null : session;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 退出登录：清本地会话。
+  Future<void> logout() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_sessionKey);
+  }
+
+  Future<String> _deviceId(SharedPreferences prefs) async {
+    final existing = prefs.getString(_deviceIdKey);
+    if (existing != null && existing.isNotEmpty) return existing;
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    final id =
+        '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
+        '${hex.substring(20)}';
+    await prefs.setString(_deviceIdKey, id);
+    return id;
+  }
+
+  /// 登录 I萍院。成功后会话存本地；密码不存储。
+  Future<YdxyLoginResult> login(String userId, String password) async {
+    try {
+      // 1. 取 RSA 公钥
+      final pubRes = await _request(
+        'GET',
+        '/open/security/asym/key',
+        headers: {'Asym-Key': 'public'},
+      );
+      if (pubRes.code != '0') {
+        return YdxyLoginFailure('获取公钥失败：${pubRes.msg}', code: pubRes.code);
+      }
+      final modulus = _parseRsaModulus(pubRes.data);
+      if (modulus == null) {
+        return const YdxyLoginFailure('获取公钥失败：公钥解析异常');
+      }
+
+      // 2. 协商 AES 密钥，换 onlyCode
+      final random = Random.secure();
+      final aesKey = Uint8List.fromList(
+        List<int>.generate(16, (_) => random.nextInt(256)),
+      );
+      final aesKeyB64 = base64Encode(aesKey);
+      final payload = _rsaEncrypt(jsonEncode({'sk': aesKeyB64}), modulus);
+      final upRes = await _request(
+        'POST',
+        '/open/security/asym/key',
+        body: payload,
+        headers: {'Asym-Key': 'private'},
+      );
+      if (upRes.code != '0') {
+        return YdxyLoginFailure('密钥协商失败：${upRes.msg}', code: upRes.code);
+      }
+      var onlyCode = _AesEcb.decryptText(upRes.data, aesKey).trim();
+      try {
+        final decoded = jsonDecode(onlyCode);
+        if (decoded is Map) {
+          onlyCode = (decoded['onlyCode'] ?? decoded['onlycode'] ?? '')
+              .toString();
+        }
+      } catch (_) {
+        // 明文即 onlyCode（UUID）
+      }
+      if (onlyCode.isEmpty) {
+        return const YdxyLoginFailure('密钥协商失败：onlyCode 为空');
+      }
+
+      // 3. 登录
+      final prefs = await SharedPreferences.getInstance();
+      final head = {
+        'clientVersion': _clientVersion,
+        'sessionKey': '',
+        'userId': '',
+        'userType': '',
+        'xxdm': _schoolId,
+      };
+      final body = {
+        'passw': password,
+        'schoolId': _schoolId,
+        'userId': userId,
+        'androidClientVersionCode': '67',
+        'checkCode': '',
+        'city': '',
+        'clientVersion': _clientVersion,
+        'deviceId': await _deviceId(prefs),
+        'deviceModel': 'Android',
+        'deviceType': '1',
+        'deviceVersion': '',
+        'imei': '',
+        'latitude': '',
+        'longitude': '',
+        'phoneNum': '',
+        'province': '',
+        'serverApiVersion': _clientVersion,
+      };
+      final loginRes = await _request(
+        'POST',
+        '/open/auth/login',
+        body: _AesEcb.encryptText(jsonEncode(body), aesKey),
+        headers: {
+          'Access-Token': _AesEcb.encryptText(jsonEncode(head), aesKey),
+          'Unique-Code': onlyCode,
+          'AppType': 'ydxy',
+        },
+      );
+      if (loginRes.code != '0') {
+        return YdxyLoginFailure(
+          loginRes.msg.isEmpty ? '登录失败' : loginRes.msg,
+          code: loginRes.code,
+        );
+      }
+      final plain = _AesEcb.decryptText(loginRes.data, aesKey);
+      final userInfo = Map<String, dynamic>.from(jsonDecode(plain) as Map);
+      final sessionKey =
+          (userInfo['session_key'] ?? userInfo['sessionKey'] ?? '').toString();
+      if (sessionKey.isEmpty) {
+        return const YdxyLoginFailure('登录成功但服务器未返回 session_key');
+      }
+      final session = YdxySession(
+        aesKeyB64: aesKeyB64,
+        onlyCode: onlyCode,
+        sessionKey: sessionKey,
+        userInfo: userInfo,
+      );
+      await prefs.setString(_sessionKey, jsonEncode(session.toJson()));
+      return YdxyLoginSuccess(session);
+    } on DioException catch (e) {
+      return YdxyLoginFailure('网络错误：${e.message ?? e.type.name}');
+    } catch (e) {
+      return YdxyLoginFailure('登录异常：$e');
+    }
+  }
+
+  Future<({String code, String msg, String data})> _request(
+    String method,
+    String path, {
+    String? body,
+    Map<String, String> headers = const {},
+  }) async {
+    final response = await _dio.request<String>(
+      '$_apiBase$path',
+      data: body,
+      options: Options(
+        method: method,
+        headers: {'User-Agent': 'okhttp/3.12.0', ...headers},
+        contentType: body == null ? null : 'text/plain; charset=utf-8',
+      ),
+    );
+    final text = response.data ?? '';
+    try {
+      final json = Map<String, dynamic>.from(jsonDecode(text) as Map);
+      return (
+        code: json['code']?.toString() ?? '',
+        msg: json['msg']?.toString() ?? '',
+        data: json['data']?.toString() ?? '',
+      );
+    } catch (_) {
+      return (
+        code: '${response.statusCode ?? ''}',
+        msg: '服务器响应异常（HTTP ${response.statusCode}）',
+        data: '',
+      );
+    }
+  }
+
+  // ---------------------------------------------------------------- RSA
+
+  /// 从 base64 DER（SubjectPublicKeyInfo）解析 RSA modulus。
+  BigInt? _parseRsaModulus(String base64Der) {
+    try {
+      final der = base64Decode(base64Der.trim());
+      var offset = 0;
+
+      (int, int) readLength() {
+        var length = der[offset++];
+        if (length & 0x80 != 0) {
+          final count = length & 0x7f;
+          length = 0;
+          for (var i = 0; i < count; i++) {
+            length = (length << 8) | der[offset++];
+          }
+        }
+        return (length, offset);
+      }
+
+      // 外层 SEQUENCE
+      if (der[offset++] != 0x30) return null;
+      readLength();
+      // 算法标识 SEQUENCE，整段跳过
+      if (der[offset++] != 0x30) return null;
+      final (algLength, algStart) = readLength();
+      offset = algStart + algLength;
+      // BIT STRING，首字节为未用位数
+      if (der[offset++] != 0x03) return null;
+      readLength();
+      offset++; // unused bits
+      // RSAPublicKey SEQUENCE
+      if (der[offset++] != 0x30) return null;
+      readLength();
+      // modulus INTEGER
+      if (der[offset++] != 0x02) return null;
+      final (modLength, modStart) = readLength();
+      var value = BigInt.zero;
+      for (var i = modStart; i < modStart + modLength; i++) {
+        value = (value << 8) | BigInt.from(der[i]);
+      }
+      return value;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// RSA PKCS#1 v1.5 加密（e=65537，1024 bit），返回 base64。
+  String _rsaEncrypt(String plain, BigInt modulus) {
+    final data = utf8.encode(plain);
+    const k = 128;
+    final random = Random.secure();
+    final ps = List<int>.generate(
+      k - data.length - 3,
+      (_) => random.nextInt(255) + 1,
+    );
+    final em = <int>[0x00, 0x02, ...ps, 0x00, ...data];
+    var message = BigInt.zero;
+    for (final byte in em) {
+      message = (message << 8) | BigInt.from(byte);
+    }
+    final cipher = message.modPow(BigInt.from(65537), modulus);
+    final hex = cipher.toRadixString(16).padLeft(k * 2, '0');
+    final bytes = <int>[
+      for (var i = 0; i < hex.length; i += 2)
+        int.parse(hex.substring(i, i + 2), radix: 16),
+    ];
+    return base64Encode(bytes);
+  }
+}
+
+/// AES-128-ECB / PKCS5 纯 Dart 实现（避免新增依赖）。
+class _AesEcb {
+  static String encryptText(String plain, Uint8List key) {
+    final data = utf8.encode(plain);
+    final pad = 16 - (data.length % 16);
+    final padded = Uint8List(data.length + pad)
+      ..setAll(0, data)
+      ..fillRange(data.length, data.length + pad, pad);
+    final roundKeys = _expandKey(key);
+    final out = Uint8List(padded.length);
+    for (var i = 0; i < padded.length; i += 16) {
+      out.setAll(
+        i,
+        _encryptBlock(Uint8List.sublistView(padded, i, i + 16), roundKeys),
+      );
+    }
+    return base64Encode(out);
+  }
+
+  static String decryptText(String base64Text, Uint8List key) {
+    final data = base64Decode(base64Text.trim());
+    final roundKeys = _expandKey(key);
+    final out = Uint8List(data.length);
+    for (var i = 0; i < data.length; i += 16) {
+      out.setAll(
+        i,
+        _decryptBlock(Uint8List.sublistView(data, i, i + 16), roundKeys),
+      );
+    }
+    final pad = out.isEmpty ? 0 : out.last;
+    final end = (pad >= 1 && pad <= 16) ? out.length - pad : out.length;
+    return utf8.decode(Uint8List.sublistView(out, 0, end));
+  }
+
+  // -------------------------------------------------------------- GF(2^8)
+
+  static int _mul(int a, int b) {
+    var result = 0;
+    var x = a;
+    var y = b;
+    while (y != 0) {
+      if (y & 1 != 0) result ^= x;
+      x = (x << 1) ^ ((x & 0x80) != 0 ? 0x11b : 0);
+      x &= 0xff;
+      y >>= 1;
+    }
+    return result;
+  }
+
+  static int _pow(int a, int e) {
+    var result = 1;
+    var base = a;
+    var exp = e;
+    while (exp != 0) {
+      if (exp & 1 != 0) result = _mul(result, base);
+      base = _mul(base, base);
+      exp >>= 1;
+    }
+    return result;
+  }
+
+  static final List<int> _sBox = _buildSBox();
+  static final List<int> _invSBox = _buildInvSBox();
+
+  static List<int> _buildSBox() {
+    return List<int>.generate(256, (i) {
+      final inv = i == 0 ? 0 : _pow(i, 254);
+      var s = inv;
+      for (var shift = 1; shift <= 4; shift++) {
+        s ^= ((inv << shift) | (inv >> (8 - shift))) & 0xff;
+      }
+      return (s ^ 0x63) & 0xff;
+    });
+  }
+
+  static List<int> _buildInvSBox() {
+    final inv = List<int>.filled(256, 0);
+    for (var i = 0; i < 256; i++) {
+      inv[_sBox[i]] = i;
+    }
+    return inv;
+  }
+
+  static const List<int> _rcon = [
+    0x01,
+    0x02,
+    0x04,
+    0x08,
+    0x10,
+    0x20,
+    0x40,
+    0x80,
+    0x1b,
+    0x36,
+  ];
+
+  static List<Uint8List> _expandKey(Uint8List key) {
+    final words = List<Uint8List>.generate(44, (_) => Uint8List(4));
+    for (var i = 0; i < 4; i++) {
+      words[i].setAll(0, Uint8List.sublistView(key, i * 4, i * 4 + 4));
+    }
+    for (var i = 4; i < 44; i++) {
+      var temp = Uint8List.fromList(words[i - 1]);
+      if (i % 4 == 0) {
+        temp = Uint8List.fromList([
+          _sBox[temp[1]] ^ _rcon[i ~/ 4 - 1],
+          _sBox[temp[2]],
+          _sBox[temp[3]],
+          _sBox[temp[0]],
+        ]);
+      }
+      for (var j = 0; j < 4; j++) {
+        words[i][j] = words[i - 4][j] ^ temp[j];
+      }
+    }
+    return List<Uint8List>.generate(11, (round) {
+      final roundKey = Uint8List(16);
+      for (var col = 0; col < 4; col++) {
+        roundKey.setAll(col * 4, words[round * 4 + col]);
+      }
+      return roundKey;
+    });
+  }
+
+  static void _addRoundKey(Uint8List state, Uint8List roundKey) {
+    for (var i = 0; i < 16; i++) {
+      state[i] ^= roundKey[i];
+    }
+  }
+
+  static void _shiftRows(Uint8List state, {required bool inverse}) {
+    final copy = Uint8List.fromList(state);
+    for (var row = 0; row < 4; row++) {
+      for (var col = 0; col < 4; col++) {
+        final sourceCol = inverse ? (col - row + 4) % 4 : (col + row) % 4;
+        state[col * 4 + row] = copy[sourceCol * 4 + row];
+      }
+    }
+  }
+
+  static void _mixColumns(Uint8List state, {required bool inverse}) {
+    for (var col = 0; col < 4; col++) {
+      final i = col * 4;
+      final a = state[i], b = state[i + 1], c = state[i + 2], d = state[i + 3];
+      if (!inverse) {
+        state[i] = _mul(a, 2) ^ _mul(b, 3) ^ c ^ d;
+        state[i + 1] = a ^ _mul(b, 2) ^ _mul(c, 3) ^ d;
+        state[i + 2] = a ^ b ^ _mul(c, 2) ^ _mul(d, 3);
+        state[i + 3] = _mul(a, 3) ^ b ^ c ^ _mul(d, 2);
+      } else {
+        state[i] = _mul(a, 14) ^ _mul(b, 11) ^ _mul(c, 13) ^ _mul(d, 9);
+        state[i + 1] = _mul(a, 9) ^ _mul(b, 14) ^ _mul(c, 11) ^ _mul(d, 13);
+        state[i + 2] = _mul(a, 13) ^ _mul(b, 9) ^ _mul(c, 14) ^ _mul(d, 11);
+        state[i + 3] = _mul(a, 11) ^ _mul(b, 13) ^ _mul(c, 9) ^ _mul(d, 14);
+      }
+    }
+  }
+
+  static Uint8List _encryptBlock(Uint8List block, List<Uint8List> keys) {
+    final state = Uint8List.fromList(block);
+    _addRoundKey(state, keys[0]);
+    for (var round = 1; round < 10; round++) {
+      for (var i = 0; i < 16; i++) {
+        state[i] = _sBox[state[i]];
+      }
+      _shiftRows(state, inverse: false);
+      _mixColumns(state, inverse: false);
+      _addRoundKey(state, keys[round]);
+    }
+    for (var i = 0; i < 16; i++) {
+      state[i] = _sBox[state[i]];
+    }
+    _shiftRows(state, inverse: false);
+    _addRoundKey(state, keys[10]);
+    return state;
+  }
+
+  static Uint8List _decryptBlock(Uint8List block, List<Uint8List> keys) {
+    final state = Uint8List.fromList(block);
+    _addRoundKey(state, keys[10]);
+    for (var round = 9; round >= 1; round--) {
+      _shiftRows(state, inverse: true);
+      for (var i = 0; i < 16; i++) {
+        state[i] = _invSBox[state[i]];
+      }
+      _addRoundKey(state, keys[round]);
+      _mixColumns(state, inverse: true);
+    }
+    _shiftRows(state, inverse: true);
+    for (var i = 0; i < 16; i++) {
+      state[i] = _invSBox[state[i]];
+    }
+    _addRoundKey(state, keys[0]);
+    return state;
+  }
+}

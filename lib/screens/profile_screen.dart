@@ -3,6 +3,7 @@
 library;
 
 import 'pdd_pickup_screen.dart';
+import 'ydxy_login_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -488,6 +489,23 @@ class _ProfileScreenState extends State<ProfileScreen>
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (context) => const PddPickupScreen()),
+            ),
+          ),
+          Divider(
+            height: 1,
+            indent: 16,
+            endIndent: 16,
+            color: colorScheme.outline.withValues(alpha: 0.1),
+          ),
+          _buildSettingItem(
+            theme,
+            colorScheme,
+            Icons.school_outlined,
+            'I萍院',
+            '移动校园登录验证',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (context) => const YdxyLoginScreen()),
             ),
           ),
           Divider(
