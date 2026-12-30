@@ -28,7 +28,7 @@ class YdxyLoginScreen extends StatefulWidget {
 class _SectionState {
   bool loading = false;
   String? error;
-  bool sessionDead = false;
+  bool dead = false;
   String rawText = '';
   String summary = '';
 }
@@ -199,7 +199,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     setState(() {
       _todoState.loading = false;
       _todoState.rawText = result.rawText;
-      _todoState.sessionDead = result.sessionDead;
+      _todoState.dead = result.sessionDead;
       _todoState.summary = YdxyService.summarizeStructure(result.data);
       if (result.ok) {
         _todos = YdxyService.parseTodoEntries(result.data);
@@ -219,7 +219,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     setState(() {
       _appState.loading = false;
       _appState.rawText = result.rawText;
-      _appState.sessionDead = result.sessionDead;
+      _appState.dead = result.sessionDead;
       _appState.summary = YdxyService.summarizeStructure(result.data);
       if (result.ok) {
         _apps = YdxyService.parseAppEntries(result.data);
@@ -244,7 +244,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     setState(() {
       _moduleState.loading = false;
       _moduleState.rawText = result.rawText;
-      _moduleState.sessionDead = result.sessionDead;
+      _moduleState.dead = result.sessionDead;
       _moduleState.summary = YdxyService.summarizeStructure(result.data);
       if (result.ok) {
         _modules = YdxyService.parseAppEntries(result.data);
@@ -266,9 +266,9 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
   }
 
   bool get _sessionDead =>
-      _todoState.sessionDead ||
-      _appState.sessionDead ||
-      _moduleState.sessionDead;
+      _todoState.dead ||
+      _appState.dead ||
+      _moduleState.dead;
 
   @override
   Widget build(BuildContext context) {
