@@ -644,7 +644,19 @@ class YdxyService {
   ///    （yyid 取路径段，意见通实测与路径段一致；维修申报
   ///    路径段与 yyid 不一致，已在已知映射里）；
   /// 4. 校外链接直开；无链接返回 null，UI 展示全部字段。
+  /// 校外官方 H5 直开入口（不经 I萍院 CAS，登录态由
+  /// WebView 自身保存）：赣青二课为江西省第二课堂平台
+  /// 官方 H5（gqhw.jxmediacenter.com），首页含活动、
+  /// 二课成绩、诚信值等，登录在页面内完成。
+  static const Map<String, String> _directUrls = {
+    '赣青二课': 'https://gqhw.jxmediacenter.com/',
+  };
+
   YdxyOpenTarget? openTarget(YdxyAppEntry entry, YdxySession? session) {
+    final direct = _directUrls[entry.name.trim()];
+    if (direct != null) {
+      return YdxyOpenTarget(direct, kind: '校外官方H5直开');
+    }
     final known = _knownLightUrls[entry.name.trim()];
     if (known != null) {
       return YdxyOpenTarget(
@@ -684,20 +696,21 @@ class YdxyService {
     return YdxyOpenTarget(entry.url, kind: '校外链接直开');
   }
 
-  /// 应用中心只保留的 8 个入口（小新决定，其余 allList 条目
-  /// 不展示）。按 I萍院 原生分类分组，顺序与原生一致。
+  /// 应用中心只保留的 9 个入口（小新决定，其余 allList 条目
+  /// 不展示；赣青二课为校外官方 H5）。按分类分组。
   static const List<(String, String, List<String>)> curatedApps = [
     ('教务系统', '教学研究', ['教务系统', '新教务系统']),
     ('移动迎新', '学生工作', ['移动迎新']),
     ('智慧学工', '学生工作', ['智慧学工']),
     ('心理健康平台', '学生工作', ['心理健康平台', '心理健康中心']),
     ('事务中心', '学生工作', ['事务中心']),
+    ('赣青二课', '学生工作', ['赣青二课']),
     ('一卡通', '生活服务', ['一卡通']),
     ('维修申报', '生活服务', ['维修申报', '报修']),
     ('意见通', '生活服务', ['意见通']),
   ];
 
-  /// 从 allList 解析结果里挑出 8 个入口（借用其图标/原始
+  /// 从 allList 解析结果里挑出 9 个入口（借用其图标/原始
   /// 字段），匹配不到的用硬编码入口兜底（打开方式走
   /// [_knownLightUrls] 实测映射，不含任何凭证）。
   static List<YdxyAppEntry> curatedAppEntries(List<YdxyAppEntry> parsed) {

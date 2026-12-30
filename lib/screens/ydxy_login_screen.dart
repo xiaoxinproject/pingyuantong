@@ -1,5 +1,5 @@
-/// 学校应用页面：只展示 8 个入口（意见通、维修申报、智慧学工、
-/// 事务中心、心理健康平台、教务系统、移动迎新、一卡通），按
+/// 学校应用页面：只展示 9 个入口（意见通、维修申报、智慧学工、
+/// 事务中心、赣青二课、心理健康平台、教务系统、移动迎新、一卡通），按
 /// I萍院 原生分类分组。待办/用户信息/首页模块等区块已按小新
 /// 要求删除；未配置 I萍院 账号时只显示去账号管理配置的引导。
 /// I萍院 账号本身在账号管理里配置，与本页功能入口分开。
@@ -139,8 +139,8 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
   /// Google Material 实心字形、单色无底色）。颜色不写死在
   /// SVG 里，渲染时用主题色染色：底 primaryContainer、
   /// 字形 onPrimaryContainer，跟随莫奈动态取色与深浅色，
-  /// 与整个应用主题保持一致。赣青二课入口待抓包打通后
-  /// 加入 curated 列表，图标先备好。
+  /// 与整个应用主题保持一致。赣青二课为校外官方
+  /// H5 直开（gqhw.jxmediacenter.com）。
   static const Map<String, String> _iconAssets = {
     '教务系统': 'assets/icons/school/jiaowu.svg',
     '移动迎新': 'assets/icons/school/yingxin.svg',
@@ -211,7 +211,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     if (session != null) _loadApps(session);
   }
 
-  /// 拉 allList 仅为匹配 8 入口原始字段并检测会话失效；
+  /// 拉 allList 仅为匹配 9 入口原始字段并检测会话失效；
   /// 页面不展示任何列表以外的内容。
   Future<void> _loadApps(
     YdxySession session, {
@@ -319,7 +319,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     );
   }
 
-  /// 未配置/未登录引导：学校应用页除 8 入口外唯一允许的内容。
+  /// 未配置/未登录引导：学校应用页除 9 入口外唯一允许的内容。
   Widget _buildGuide(ThemeData theme) {
     return ListView(
       padding: const EdgeInsets.all(16),
