@@ -159,7 +159,7 @@ class _StudyScreenState extends State<StudyScreen>
         ],
         bottom: TabBar(
           controller: _tabController,
-          indicatorSize: TabBarIndicatorSize.label,
+          indicatorPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           dividerColor: Colors.transparent,
           tabs: [
             Tab(

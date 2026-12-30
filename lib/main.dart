@@ -314,7 +314,15 @@ class _IcarusAppState extends State<IcarusApp> {
         elevation: 0,
         backgroundColor: colorScheme.surface,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: colorScheme.primaryContainer,
+        indicatorColor: glass
+            ? colorScheme.primaryContainer.withValues(
+                alpha: liquid ? 0.72 : 0.85,
+              )
+            : colorScheme.primaryContainer,
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(liquid ? 20 : 16),
+          side: glassSide,
+        ),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         height: 80,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
@@ -382,7 +390,10 @@ class _IcarusAppState extends State<IcarusApp> {
       ),
       // Chip 样式
       chipTheme: ChipThemeData(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(liquid ? 16 : 12),
+          side: glassSide,
+        ),
         side: glassSide,
         backgroundColor: colorScheme.surfaceContainerLow,
         selectedColor: colorScheme.primaryContainer,
@@ -404,9 +415,54 @@ class _IcarusAppState extends State<IcarusApp> {
                 : colorScheme.onSurface,
           ),
           side: WidgetStatePropertyAll(
-            BorderSide(color: colorScheme.outline.withValues(alpha: 0.4)),
+            glass
+                ? glassSide
+                : BorderSide(
+                    color: colorScheme.outline.withValues(alpha: 0.4),
+                  ),
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(liquid ? 18 : 14),
+            ),
           ),
         ),
+      ),
+      // 选项卡（TabBar）：玻璃下指示器为半透明高光胶囊，
+      // 未选中标签弱化，整条与背景材质一致。
+      tabBarTheme: TabBarThemeData(
+        indicator: BoxDecoration(
+          color: glass
+              ? colorScheme.primaryContainer.withValues(
+                  alpha: liquid ? 0.72 : 0.85,
+                )
+              : colorScheme.primaryContainer,
+          borderRadius: BorderRadius.circular(liquid ? 18 : 14),
+          border: glass
+              ? Border.fromBorderSide(glassSide)
+              : null,
+        ),
+        indicatorSize: TabBarIndicatorSize.tab,
+        dividerColor: Colors.transparent,
+        labelColor: colorScheme.onPrimaryContainer,
+        unselectedLabelColor: colorScheme.onSurfaceVariant,
+        labelStyle: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+      toggleButtonsTheme: ToggleButtonsThemeData(
+        borderRadius: BorderRadius.circular(liquid ? 18 : 14),
+        borderColor: glass
+            ? glassSide.color
+            : colorScheme.outline.withValues(alpha: 0.4),
+        selectedBorderColor: glass
+            ? glassSide.color
+            : colorScheme.outline.withValues(alpha: 0.4),
+        fillColor: glass
+            ? colorScheme.primaryContainer.withValues(
+                alpha: liquid ? 0.72 : 0.85,
+              )
+            : colorScheme.primaryContainer,
+        selectedColor: colorScheme.onPrimaryContainer,
+        color: colorScheme.onSurface,
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(

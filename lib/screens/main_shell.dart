@@ -33,6 +33,7 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _currentIndex = 0;
+  int _previousIndex = 0;
   bool _skipJwxtLogin = false;
 
   // 完整的导航项（包括成绩）
@@ -134,19 +135,21 @@ class _MainShellState extends State<MainShell> {
       builder: (context, child) {
         return Scaffold(
           body: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 300),
+            duration: const Duration(milliseconds: 320),
+            reverseDuration: const Duration(milliseconds: 260),
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
             transitionBuilder: (child, animation) {
+              // 按切换方向做共享轴滑动 + 淡入，返回方向反向。
+              final double direction =
+                  _currentIndex >= _previousIndex ? 1 : -1;
+              final Animation<Offset> slide = Tween<Offset>(
+                begin: Offset(0.045 * direction, 0),
+                end: Offset.zero,
+              ).animate(animation);
               return FadeTransition(
                 opacity: animation,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0.02, 0),
-                    end: Offset.zero,
-                  ).animate(animation),
-                  child: child,
-                ),
+                child: SlideTransition(position: slide, child: child),
               );
             },
             child: _buildPage(),
@@ -166,6 +169,7 @@ class _MainShellState extends State<MainShell> {
       selectedIndex: _currentIndex,
       onDestinationSelected: (index) {
         setState(() {
+          _previousIndex = _currentIndex;
           _currentIndex = index;
         });
       },
