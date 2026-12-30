@@ -54,6 +54,17 @@ class DataManager extends ChangeNotifier {
   LoadingState _gradesState = LoadingState.idle;
   LoadingState get gradesState => _gradesState;
 
+  // 考试安排
+  List<Exam> _exams = [];
+  List<Exam> get exams => _exams;
+
+  Future<void> loadExams() async {
+    try {
+      _exams = await jwxtService.getExams();
+      notifyListeners();
+    } catch (_) {}
+  }
+
   // 可用学期列表
   List<String> _semesters = [];
   List<String> get semesters => _semesters;
@@ -106,6 +117,7 @@ class DataManager extends ChangeNotifier {
       loadUserInfo(forceRefresh: true),
       loadSchedule(forceRefresh: true),
       loadGrades(forceRefresh: true),
+      loadExams(),
     ]);
   }
 

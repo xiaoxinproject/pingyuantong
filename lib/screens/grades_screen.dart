@@ -40,14 +40,19 @@ class _GradesScreenState extends State<GradesScreen>
 
         // 初始化选中学期
         if (_selectedSemester == null && grades != null && grades.isNotEmpty) {
-          _selectedSemester = grades.first.semester;
+          _selectedSemester = '全部学期';
         }
 
         final currentGrades = grades?.isNotEmpty == true
-            ? grades!.firstWhere(
-                (g) => g.semester == _selectedSemester,
-                orElse: () => grades.first,
-              )
+            ? (_selectedSemester == '全部学期'
+                  ? SemesterGrades(
+                      semester: '全部学期',
+                      grades: [for (final g in grades!) ...g.grades],
+                    )
+                  : grades!.firstWhere(
+                      (g) => g.semester == _selectedSemester,
+                      orElse: () => grades.first,
+                    ))
             : null;
 
         return Scaffold(
@@ -102,6 +107,10 @@ class _GradesScreenState extends State<GradesScreen>
 
                       // 数据内容
                       if (grades != null && grades.isNotEmpty) ...[
+                        if (widget.dataManager.exams.isNotEmpty) ...[
+                          _buildExamsCard(theme, colorScheme),
+                          const SizedBox(height: 20),
+                        ],
                         // 学期选择器
                         _buildSemesterSelector(theme, colorScheme, grades),
                         const SizedBox(height: 20),
@@ -299,6 +308,33 @@ class _GradesScreenState extends State<GradesScreen>
     );
   }
 
+  Widget _buildExamsCard(ThemeData theme, ColorScheme colorScheme) {
+    final exams = widget.dataManager.exams;
+    return Card(
+      elevation: 0,
+      color: colorScheme.secondaryContainer.withValues(alpha: 0.55),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('考试安排', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 12),
+            for (final e in exams) ...[
+              Text(e.courseName, style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 2),
+              Text(
+                [e.time ?? e.date ?? '', if (e.location != null) '教室 ${e.location}', if (e.seat != null) '座位 ${e.seat}'].join('  '),
+                style: theme.textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 10),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildSemesterSelector(
     ThemeData theme,
     ColorScheme colorScheme,
@@ -311,9 +347,9 @@ class _GradesScreenState extends State<GradesScreen>
         // 性能优化
         cacheExtent: 150,
         addRepaintBoundaries: true,
-        itemCount: grades.length,
+        itemCount: grades.length + 1,
         itemBuilder: (context, index) {
-          final semester = grades[index].semester;
+          final semester = index == 0 ? '全部学期' : grades[index - 1].semester;
           final isSelected = semester == _selectedSemester;
 
           return Padding(

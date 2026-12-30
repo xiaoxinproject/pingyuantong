@@ -661,7 +661,10 @@ class JwxtService {
 
   // -------------------------------------------------------------- 成绩
 
-  /// 获取成绩。[kksj] 指定学期时只返回该学期，为空返回全部。
+  /// 获取成绩。教务网页表单参数：startXnxq/endXnxq，
+  /// "001" 表示入学以来/至今；分页参数为 page.pn/page.size
+  /// （jqgrid prmNames 改名，page/rows 不生效）。
+  /// [kksj] 指定学期时只返回该学期，为空返回入学以来全部学期。
   Future<List<SemesterGrades>?> getGrades({String? kksj}) async {
     if (!_isLoggedIn) return null;
     try {
@@ -671,15 +674,18 @@ class JwxtService {
         final response = await _postWithRelogin(
           '/admin/xsd/xsdcjcx/xsdQueryXscjList',
           queryParameters: {'fxbz': 0, 'gridtype': 'jqgrid'},
-          data: {'page': page, 'rows': 50},
+          data: {
+            'startXnxq': kksj ?? '001',
+            'endXnxq': kksj ?? '001',
+            'page.pn': page,
+            'page.size': 50,
+          },
         );
         if (response == null) return null;
         final decoded = jsonDecode(response.data ?? '{}');
         final results = (decoded['results'] as List<dynamic>? ?? [])
             .whereType<Map<String, dynamic>>()
             .toList();
-        // 服务端固定每页 10 条且翻页参数实测不生效，按 id 去重，
-        // 无新增时停止，避免重复成绩。
         var added = 0;
         for (final row in results) {
           if (seenIds.add('${row['xnxq']}|${row['kcbh']}|${row['zhcj']}')) {
@@ -738,9 +744,9 @@ class JwxtService {
       }
       if (term == null) return [];
       final response = await _postWithRelogin(
-        '/admin/xsd/kcapcx/ajaxListxskc',
-        queryParameters: {'sfxsd': 1, 'gridtype': 'jqgrid'},
-        data: {'page': 1, 'rows': 50, 'xnxq': term},
+        '/admin/xsd/kwglXsdKscx/ajaxXsksList',
+        queryParameters: {'gridtype': 'jqgrid'},
+        data: {'page.pn': 1, 'page.size': 50, 'xnxq': term},
       );
       if (response == null) return [];
       final decoded = jsonDecode(response.data ?? '{}');
@@ -749,11 +755,11 @@ class JwxtService {
       return [
         for (final row in rows)
           Exam(
-            examName: row['ksmc']?.toString(),
+            examName: (row['ksmc'] ?? row['kspcmc'])?.toString(),
             courseName: _stripHtml(row['kcmc']?.toString() ?? ''),
             date: row['ksrq']?.toString(),
             time: row['kssj']?.toString(),
-            location: row['ksdd']?.toString(),
+            location: (row['ksdd'] ?? row['jsmc'])?.toString(),
             seat: row['zwh']?.toString(),
           ),
       ];
