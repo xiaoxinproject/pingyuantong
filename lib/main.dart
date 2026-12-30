@@ -4,6 +4,7 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'services/services.dart';
+import 'services/library_keep_alive.dart';
 import 'screens/screens.dart';
 import 'models/account.dart';
 
@@ -40,11 +41,39 @@ void main() async {
   // 启用边缘到边缘显示
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   runApp(const IcarusApp());
+
+  // 图书馆登录保活（默认开，设置页可关）+ 过期提醒点击直达设置页。
+  NotificationService.onNotificationTap = (String? payload) {
+    if (payload == 'library_cookie_expiry') {
+      IcarusApp.navigatorKey.currentState?.push(
+        MaterialPageRoute<void>(
+          builder: (BuildContext context) => const LibrarySettingsScreen(),
+        ),
+      );
+    }
+  };
+  LibraryKeepAlive.instance.start();
+  NotificationService().launchPayload().then((String? payload) {
+    if (payload == 'library_cookie_expiry') {
+      // 等首帧后跳转，避免 Navigator 未就绪。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        IcarusApp.navigatorKey.currentState?.push(
+          MaterialPageRoute<void>(
+            builder: (BuildContext context) =>
+                const LibrarySettingsScreen(),
+          ),
+        );
+      });
+    }
+  });
 }
 
 /// 萍苑通应用主入口
 class IcarusApp extends StatefulWidget {
   const IcarusApp({super.key});
+
+  static final GlobalKey<NavigatorState> navigatorKey =
+      GlobalKey<NavigatorState>();
 
   @override
   State<IcarusApp> createState() => _IcarusAppState();
@@ -92,6 +121,7 @@ class _IcarusAppState extends State<IcarusApp> {
             );
 
         return MaterialApp(
+          navigatorKey: IcarusApp.navigatorKey,
           title: '萍苑通',
           debugShowCheckedModeBanner: false,
           // 本地化配置 - 支持中文

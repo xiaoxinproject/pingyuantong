@@ -229,6 +229,17 @@ class TraceIntReservation {
   final String? diffStr;
   final int? mistakeNum;
 
+  /// 服务器预约状态码（语义未公开，界面按下方启发式判断并展示原码供核对）。
+  final int? status;
+
+  /// Unix 秒：到期 / 签到截止 / 暂离截止（0 或 null 表示无）。
+  final int? expDate;
+  final int? validateDateTs;
+  final int? holdDateTs;
+
+  /// 非空表示服务器禁止二维码签到（原样文案）。
+  final String? forbidQrValid;
+
   const TraceIntReservation({
     this.libId,
     required this.libName,
@@ -240,10 +251,68 @@ class TraceIntReservation {
     this.validateDate,
     this.diffStr,
     this.mistakeNum,
+    this.status,
+    this.expDate,
+    this.validateDateTs,
+    this.holdDateTs,
+    this.forbidQrValid,
   });
+
+  static int get _nowSec => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+  /// 暂离中：暂离截止时间在未来。
+  bool get isHolding => holdDateTs != null && holdDateTs! > _nowSec;
+
+  /// 已签到（启发式）：状态码 >= 2 且不在暂离中。
+  /// 状态码语义未经真机确认，界面同时展示原码，签到成功后本地也会标记。
+  bool get looksSignedIn => !isHolding && (status ?? 0) >= 2;
 
   String get displayLib =>
       libFloor.isEmpty || libFloor == '0' ? libName : '$libName · $libFloor';
+}
+
+/// 常用座位（服务器 oftenseat.list / 本地收藏共用）。
+class TraceIntOftenSeat {
+  final int? id;
+  final int libId;
+  final String libName;
+  final String seatKey;
+  final String seatName;
+  final String? info;
+  final int? status;
+
+  const TraceIntOftenSeat({
+    this.id,
+    required this.libId,
+    this.libName = '',
+    required this.seatKey,
+    this.seatName = '',
+    this.info,
+    this.status,
+  });
+
+  String get displayName {
+    final String seat = seatName.isNotEmpty ? '$seatName 号座位' : '座位 $seatKey';
+    return libName.isEmpty ? seat : '$libName · $seat';
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'libId': libId,
+    'libName': libName,
+    'seatKey': seatKey,
+    'seatName': seatName,
+  };
+
+  factory TraceIntOftenSeat.fromJson(Map<String, dynamic> json) {
+    return TraceIntOftenSeat(
+      id: (json['id'] as num?)?.toInt(),
+      libId: (json['libId'] as num?)?.toInt() ?? 0,
+      libName: json['libName'] as String? ?? '',
+      seatKey: json['seatKey'] as String? ?? '',
+      seatName: json['seatName'] as String? ?? '',
+    );
+  }
 }
 
 /// index 查询结果：当前预约 + 取消令牌 + 用户信息。
@@ -254,6 +323,7 @@ class TraceIntIndex {
   final String? studentNo;
   final String? schoolName;
   final String? denyDeadline;
+  final List<TraceIntOftenSeat> oftenSeats;
 
   const TraceIntIndex({
     this.reservation,
@@ -262,6 +332,7 @@ class TraceIntIndex {
     this.studentNo,
     this.schoolName,
     this.denyDeadline,
+    this.oftenSeats = const <TraceIntOftenSeat>[],
   });
 }
 
@@ -483,19 +554,21 @@ class TraceIntService {
       throw TraceIntException('网络请求失败：${e.message ?? e.type}');
     }
 
-    // SERVERID 跟随刷新（doc-repo 经验，防服务端收紧校验）。
+    // SERVERID / Authorization 跟随刷新：响应 Set-Cookie 有新值就更新保存
+    // （保活续期靠 Authorization 刷新，见 library_keep_alive.dart）。
     final Map<String, String> refreshed = <String, String>{};
     _collectSetCookies(response, refreshed);
-    final String? newServerId = refreshed['SERVERID'];
-    if (newServerId != null &&
-        newServerId.isNotEmpty &&
-        !cookie.contains('SERVERID=$newServerId')) {
-      final String updated = _replaceCookieValue(
-        cookie,
-        'SERVERID',
-        newServerId,
-      );
-      onCookieUpdated?.call(updated);
+    String updatedCookie = cookie;
+    for (final String name in <String>['SERVERID', 'Authorization']) {
+      final String? value = refreshed[name];
+      if (value != null &&
+          value.isNotEmpty &&
+          !updatedCookie.contains('$name=$value')) {
+        updatedCookie = _replaceCookieValue(updatedCookie, name, value);
+      }
+    }
+    if (updatedCookie != cookie) {
+      onCookieUpdated?.call(updatedCookie);
     }
 
     final int status = response.statusCode ?? 0;
@@ -734,6 +807,11 @@ class TraceIntService {
           validateDate: _asString(r['validate_date']),
           diffStr: _asString(r['diff_str']),
           mistakeNum: _asInt(r['mistakeNum']),
+          status: _asInt(r['status']),
+          expDate: _asInt(r['exp_date']),
+          validateDateTs: _asInt(r['validate_date']),
+          holdDateTs: _asInt(r['hold_date']),
+          forbidQrValid: _asString(r['forbidQrValid']),
         );
       }
     }
@@ -745,8 +823,29 @@ class TraceIntService {
     final Map<String, dynamic> deny = denyRaw is Map
         ? Map<String, dynamic>.from(denyRaw)
         : <String, dynamic>{};
+    final List<TraceIntOftenSeat> oftenSeats = <TraceIntOftenSeat>[];
+    final Object? oftenRaw = userAuth?['oftenseat'];
+    final Object? oftenList = oftenRaw is Map ? oftenRaw['list'] : null;
+    if (oftenList is List) {
+      for (final Object? item in oftenList) {
+        if (item is! Map) continue;
+        final Map<String, dynamic> m = Map<String, dynamic>.from(item);
+        final String seatKey = _asString(m['seat_key']) ?? '';
+        if (seatKey.isEmpty) continue;
+        oftenSeats.add(
+          TraceIntOftenSeat(
+            id: _asInt(m['id']),
+            libId: _asInt(m['lib_id']) ?? 0,
+            seatKey: seatKey,
+            info: _asString(m['info']),
+            status: _asInt(m['status']),
+          ),
+        );
+      }
+    }
     return TraceIntIndex(
       reservation: reservation,
+      oftenSeats: oftenSeats,
       sToken: _asString(reserveMap['getSToken']),
       userName: _asString(user['user_student_name']) ??
           _asString(user['user_nick']),
@@ -832,6 +931,319 @@ class TraceIntService {
       return null;
     }
     throw const TraceIntException('取消预约失败，服务器未返回明确结果');
+  }
+
+
+  // ---------------------------------------------------------- 暂离/退座/签到/常用座位
+  // 以下操作名与参数经 GraphQL 内省确认（ReserveMutationType /
+  // OftenseatMutationType），IGoLibrary 未实现，语义以服务器返回为准。
+
+  String _opBody(
+    String operationName,
+    String query,
+    Map<String, dynamic> variables,
+  ) {
+    return jsonEncode(<String, dynamic>{
+      'operationName': operationName,
+      'query': query,
+      'variables': variables,
+    });
+  }
+
+  /// 取 userAuth.reserve.<field>，errors 时抛服务器原样提示。
+  Object? _reserveField(Map<String, dynamic> json, String field) {
+    _throwIfError(json);
+    final Map<String, dynamic>? userAuth = _userAuth(json);
+    final Object? reserve = userAuth?['reserve'];
+    return reserve is Map ? reserve[field] : null;
+  }
+
+  /// 暂离（暂留座位）。返回服务器给的数值（疑为暂离分钟数），无则 null。
+  Future<int?> holdSeat(
+    String cookie, {
+    void Function(String newCookie)? onCookieUpdated,
+  }) async {
+    final Map<String, dynamic> json = await _graphql(
+      cookie,
+      _opBody(
+        'reserveHold',
+        'mutation reserveHold { userAuth { reserve { reserveHold } } }',
+        <String, dynamic>{},
+      ),
+      onCookieUpdated: onCookieUpdated,
+    );
+    final String? msg = _findMessage(json);
+    final Object? result = _reserveField(json, 'reserveHold');
+    if (result == null && msg != null && !msg.contains('成功')) {
+      throw TraceIntException(msg);
+    }
+    return _asInt(result);
+  }
+
+  /// 取消暂离（回来继续使用）。
+  Future<bool> holdCancel(
+    String cookie, {
+    void Function(String newCookie)? onCookieUpdated,
+  }) async {
+    final Map<String, dynamic> json = await _graphql(
+      cookie,
+      _opBody(
+        'reserveHoldCancle',
+        'mutation reserveHoldCancle { userAuth { reserve { reserveHoldCancle } } }',
+        <String, dynamic>{},
+      ),
+      onCookieUpdated: onCookieUpdated,
+    );
+    final String? msg = _findMessage(json);
+    final Object? result = _reserveField(json, 'reserveHoldCancle');
+    if ((_asBool(result) ?? false) || (msg != null && msg.contains('成功'))) {
+      return true;
+    }
+    throw TraceIntException(msg ?? '取消暂离失败，服务器未返回明确结果');
+  }
+
+  /// 退座（释放已签到座位）。libId/seatName 取当前预约。
+  Future<int?> releaseSeat(
+    String cookie,
+    int libId,
+    String seatName, {
+    void Function(String newCookie)? onCookieUpdated,
+  }) async {
+    final Map<String, dynamic> json = await _graphql(
+      cookie,
+      _opBody(
+        'reserveRelease',
+        'mutation reserveRelease(\$libId: Int!, \$seatName: String!, '
+            '\$proofId: String, \$captcha: String, \$captchaCode: String) '
+            '{ userAuth { reserve { reserveRelease(libId: \$libId, '
+            'seatName: \$seatName, proofId: \$proofId, captcha: \$captcha, '
+            'captchaCode: \$captchaCode) } } }',
+        <String, dynamic>{
+          'libId': libId,
+          'seatName': seatName,
+          'proofId': '',
+          'captcha': '',
+          'captchaCode': '',
+        },
+      ),
+      onCookieUpdated: onCookieUpdated,
+    );
+    final String? msg = _findMessage(json);
+    final Object? result = _reserveField(json, 'reserveRelease');
+    if (result == null && msg != null && !msg.contains('成功')) {
+      throw TraceIntException(msg);
+    }
+    return _asInt(result);
+  }
+
+  /// 当前预约场馆允许的蓝牙信标 UUID 列表（无预约时可能为空）。
+  Future<List<String>> fetchBlueDevices(
+    String cookie, {
+    void Function(String newCookie)? onCookieUpdated,
+  }) async {
+    final Map<String, dynamic> json = await _graphql(
+      cookie,
+      _opBody(
+        'blueDevices',
+        'query blueDevices { userAuth { reserve { blueDevices } } }',
+        <String, dynamic>{},
+      ),
+      onCookieUpdated: onCookieUpdated,
+    );
+    final Object? result = _reserveField(json, 'blueDevices');
+    if (result is List) {
+      return result
+          .map((Object? e) => e.toString().trim().toUpperCase())
+          .where((String e) => e.isNotEmpty)
+          .toList();
+    }
+    return <String>[];
+  }
+
+  /// 服务器时间（Unix 秒字符串），签到 pass 用。
+  Future<String?> fetchServerTime(
+    String cookie, {
+    void Function(String newCookie)? onCookieUpdated,
+  }) async {
+    final Map<String, dynamic> json = await _graphql(
+      cookie,
+      _opBody(
+        'getTime',
+        'query getTime { userAuth { reserve { getTime } } }',
+        <String, dynamic>{},
+      ),
+      onCookieUpdated: onCookieUpdated,
+    );
+    return _asString(_reserveField(json, 'getTime'));
+  }
+
+  /// 蓝牙签到。[devices] 为 Base64(JSON [[UUID大写, Major, Minor]])，
+  /// [pass] 为服务器时间戳 RSA 加密 Base64。先试 blueSign，
+  /// 失败再试 blueSignByApp；返回实际成功的通道名。
+  Future<String> blueSign(
+    String cookie,
+    String devices,
+    String pass, {
+    void Function(String newCookie)? onCookieUpdated,
+  }) async {
+    Object? firstError;
+    try {
+      final Map<String, dynamic> json = await _graphql(
+        cookie,
+        _opBody(
+          'blueSign',
+          'mutation blueSign(\$devices: String!) '
+              '{ userAuth { reserve { blueSign(devices: \$devices) } } }',
+          <String, dynamic>{'devices': devices},
+        ),
+        onCookieUpdated: onCookieUpdated,
+      );
+      final String? msg = _findMessage(json);
+      final Object? result = _reserveField(json, 'blueSign');
+      if ((_asBool(result) ?? false) ||
+          (msg != null && msg.contains('成功'))) {
+        return 'blueSign';
+      }
+      firstError = TraceIntException(msg ?? '蓝牙签到未成功');
+    } catch (e) {
+      firstError = e;
+    }
+    // App 通道：带 pass 再试一次。
+    try {
+      final Map<String, dynamic> json = await _graphql(
+        cookie,
+        _opBody(
+          'blueSignByApp',
+          'mutation blueSignByApp(\$devices: String!, \$pass: String!) '
+              '{ userAuth { reserve { blueSignByApp(devices: \$devices, '
+              'pass: \$pass) } } }',
+          <String, dynamic>{'devices': devices, 'pass': pass},
+        ),
+        onCookieUpdated: onCookieUpdated,
+      );
+      final String? msg = _findMessage(json);
+      final Object? result = _reserveField(json, 'blueSignByApp');
+      if ((_asBool(result) ?? false) ||
+          (msg != null && msg.contains('成功'))) {
+        return 'blueSignByApp';
+      }
+      throw TraceIntException(msg ?? '蓝牙签到未成功');
+    } catch (e) {
+      throw TraceIntException(
+        '蓝牙签到失败：$e（首次通道提示：$firstError）',
+      );
+    }
+  }
+
+  /// 二维码签到：把扫到的座位二维码内容原样提交 offlineScan。
+  Future<String> offlineScan(
+    String cookie,
+    String qrData, {
+    void Function(String newCookie)? onCookieUpdated,
+  }) async {
+    final Map<String, dynamic> json = await _graphql(
+      cookie,
+      _opBody(
+        'offlineScan',
+        'mutation offlineScan(\$qrData: String!) '
+            '{ userAuth { reserve { offlineScan(qrData: \$qrData) } } }',
+        <String, dynamic>{'qrData': qrData},
+      ),
+      onCookieUpdated: onCookieUpdated,
+    );
+    final String? msg = _findMessage(json);
+    final Object? result = _reserveField(json, 'offlineScan');
+    final String? text = _asString(result);
+    if (text != null) return text;
+    if (msg != null) {
+      if (msg.contains('成功')) return msg;
+      throw TraceIntException(msg);
+    }
+    throw const TraceIntException('二维码签到失败，服务器未返回明确结果');
+  }
+
+  /// 同步常用座位到服务器（oftenseat.set，整表覆盖）。
+  Future<bool> setOftenSeats(
+    String cookie,
+    List<TraceIntOftenSeat> seats, {
+    void Function(String newCookie)? onCookieUpdated,
+  }) async {
+    final Map<String, dynamic> json = await _graphql(
+      cookie,
+      _opBody(
+        'setOftenSeat',
+        'mutation setOftenSeat(\$oftenSeats: [OffenSeat]) '
+            '{ userAuth { oftenseat { set(oftenSeats: \$oftenSeats) } } }',
+        <String, dynamic>{
+          'oftenSeats': seats
+              .map(
+                (TraceIntOftenSeat s) => <String, dynamic>{
+                  if (s.id != null) 'id': s.id,
+                  'lib_id': s.libId.toString(),
+                  'seat_key': s.seatKey,
+                },
+              )
+              .toList(),
+        },
+      ),
+      onCookieUpdated: onCookieUpdated,
+    );
+    _throwIfError(json);
+    final Map<String, dynamic>? userAuth = _userAuth(json);
+    final Object? often = userAuth?['oftenseat'];
+    final Object? result = often is Map ? often['set'] : null;
+    return _asBool(result) ?? false;
+  }
+
+  // ---------------------------------------------------------- 本地常用座位
+
+  static const String _oftenSeatsKey = 'library_often_seats';
+  static const String _signedMarkKey = 'library_signed_mark';
+
+  Future<List<TraceIntOftenSeat>> loadLocalOftenSeats() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String? raw = prefs.getString(_oftenSeatsKey);
+    if (raw == null || raw.isEmpty) return <TraceIntOftenSeat>[];
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is! List) return <TraceIntOftenSeat>[];
+      return decoded
+          .whereType<Map<dynamic, dynamic>>()
+          .map(
+            (Map<dynamic, dynamic> m) => TraceIntOftenSeat.fromJson(
+              Map<String, dynamic>.from(m),
+            ),
+          )
+          .where((TraceIntOftenSeat s) => s.seatKey.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return <TraceIntOftenSeat>[];
+    }
+  }
+
+  Future<void> saveLocalOftenSeats(List<TraceIntOftenSeat> seats) async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _oftenSeatsKey,
+      jsonEncode(seats.map((TraceIntOftenSeat s) => s.toJson()).toList()),
+    );
+  }
+
+  /// 本地记录「已通过本 App 签到」的预约标识（libId|seatKey|date），
+  /// 用于状态码语义未确认时正确切换按钮。
+  Future<void> markSignedIn(String mark) async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_signedMarkKey, mark);
+  }
+
+  Future<String?> loadSignedMark() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_signedMarkKey);
+  }
+
+  Future<void> clearSignedMark() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_signedMarkKey);
   }
 
   String? _findMessage(Object? node) {

@@ -1,18 +1,27 @@
 /// 图书馆选座（我去图书馆）页面。
 ///
 /// 入口在首页天气卡片下方；登录配置在设置页（个人页「图书馆选座」）。
-/// 第一步范围：场馆列表/锁定、座位图、手动预约、我的预约、取消。
+/// 场馆列表（限定区域滑动）→ 二级座位图选座、常用座位一键预约、
+/// 我的预约按状态操作（未签到取消/蓝牙/二维码签到，已签到暂留/退座）。
 /// 协议参考 EJianZQ/IGoLibrary（MIT），见 traceint_service.dart。
 library;
 
+import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:pointycastle/export.dart'
+    show PKCS1Encoding, PublicKeyParameter, RSAEngine, RSAPublicKey;
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../services/library_keep_alive.dart';
 import '../services/notification_service.dart';
 import '../services/traceint_service.dart';
 
@@ -154,7 +163,8 @@ class _LibraryHomeCardState extends State<LibraryHomeCard> {
   }
 }
 
-/// 图书馆选座页：场馆、座位图、我的预约。
+/// 图书馆选座一级页：我的预约（按状态显示操作）、常用座位、
+/// 场馆列表（限定高度区域内上下滑动，点击进入二级座位图页）。
 class LibrarySeatScreen extends StatefulWidget {
   const LibrarySeatScreen({super.key});
 
@@ -166,15 +176,12 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
   final TraceIntService _service = TraceIntService();
   LibrarySession? _session;
   List<TraceIntLib> _libs = const <TraceIntLib>[];
-  TraceIntLib? _selectedLib;
-  TraceIntLayout? _layout;
-  TraceIntRule? _rule;
   TraceIntReservation? _reservation;
+  List<TraceIntOftenSeat> _oftenSeats = const <TraceIntOftenSeat>[];
+  String? _signedMark;
   bool _loading = true;
-  bool _layoutLoading = false;
   bool _busy = false;
   String? _error;
-  String? _layoutError;
 
   @override
   void initState() {
@@ -188,6 +195,15 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
     final LibrarySession updated = session.copyWith(cookie: newCookie);
     _session = updated;
     _service.saveSession(updated);
+  }
+
+  String _markOf(TraceIntReservation r) =>
+      '${r.libId}|${r.seatKey}|${r.date}';
+
+  bool get _signedIn {
+    final TraceIntReservation? r = _reservation;
+    if (r == null || r.isHolding) return false;
+    return r.looksSignedIn || _signedMark == _markOf(r);
   }
 
   Future<void> _load() async {
@@ -219,19 +235,46 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
       } catch (_) {
         index = null;
       }
-      if (!mounted) return;
-      TraceIntLib? selected;
-      for (final TraceIntLib lib in libs) {
-        if (lib.libId == session.lockedLibId) selected = lib;
+      final List<TraceIntOftenSeat> local =
+          await _service.loadLocalOftenSeats();
+      final String? signedMark = await _service.loadSignedMark();
+      // 合并服务器常用座位（本地没有的补进来，场馆名按场馆列表匹配）。
+      final List<TraceIntOftenSeat> merged = List<TraceIntOftenSeat>.of(local);
+      for (final TraceIntOftenSeat s
+          in index?.oftenSeats ?? const <TraceIntOftenSeat>[]) {
+        final bool exists = merged.any(
+          (TraceIntOftenSeat m) =>
+              m.libId == s.libId && m.seatKey == s.seatKey,
+        );
+        if (!exists) {
+          String libName = '';
+          for (final TraceIntLib lib in libs) {
+            if (lib.libId == s.libId) libName = lib.displayName;
+          }
+          merged.add(
+            TraceIntOftenSeat(
+              id: s.id,
+              libId: s.libId,
+              libName: libName,
+              seatKey: s.seatKey,
+              seatName: s.info ?? '',
+              info: s.info,
+              status: s.status,
+            ),
+          );
+        }
       }
-      selected ??= libs.isNotEmpty ? libs.first : null;
+      if (merged.length != local.length) {
+        await _service.saveLocalOftenSeats(merged);
+      }
+      if (!mounted) return;
       setState(() {
         _libs = libs;
-        _selectedLib = selected;
         _reservation = index?.reservation;
+        _oftenSeats = merged;
+        _signedMark = signedMark;
         _loading = false;
       });
-      if (selected != null) await _loadLayout(selected);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -239,68 +282,6 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
         _loading = false;
       });
     }
-  }
-
-  Future<void> _loadLayout(TraceIntLib lib) async {
-    final LibrarySession? session = _session;
-    if (session == null) return;
-    setState(() {
-      _selectedLib = lib;
-      _layoutLoading = true;
-      _layoutError = null;
-      _layout = null;
-      _rule = null;
-    });
-    try {
-      final TraceIntLayout layout = await _service.fetchLayout(
-        session.cookie,
-        lib.libId,
-        onCookieUpdated: _onCookieUpdated,
-      );
-      TraceIntRule? rule;
-      try {
-        rule = await _service.fetchRule(
-          _session!.cookie,
-          lib.libId,
-          onCookieUpdated: _onCookieUpdated,
-        );
-      } catch (_) {
-        rule = null;
-      }
-      if (!mounted) return;
-      setState(() {
-        _layout = layout;
-        _rule = rule;
-        _layoutLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _layoutError = e.toString();
-        _layoutLoading = false;
-      });
-    }
-  }
-
-  Future<void> _toggleLock(TraceIntLib lib) async {
-    final LibrarySession? session = _session;
-    if (session == null) return;
-    final bool isLocked = session.lockedLibId == lib.libId;
-    final LibrarySession updated = isLocked
-        ? session.copyWith(clearLockedLib: true)
-        : session.copyWith(
-            lockedLibId: lib.libId,
-            lockedLibName: lib.displayName,
-          );
-    await _service.saveSession(updated);
-    if (!mounted) return;
-    setState(() => _session = updated);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(isLocked ? '已取消锁定场馆' : '已锁定场馆：${lib.displayName}'),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
   }
 
   Future<void> _refreshReservation() async {
@@ -313,117 +294,30 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
       );
       if (!mounted) return;
       setState(() => _reservation = index.reservation);
+      if (index.reservation == null) {
+        await _service.clearSignedMark();
+        if (mounted) setState(() => _signedMark = null);
+      }
     } catch (_) {
-      // 刷新失败保留旧状态，错误已在操作时提示。
+      // 刷新失败保留旧状态。
     }
   }
 
-  Future<void> _reserve(TraceIntSeat seat) async {
-    final LibrarySession? session = _session;
-    final TraceIntLib? lib = _selectedLib;
-    if (session == null || lib == null || _busy) return;
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext context) => AlertDialog(
-        title: const Text('预约座位'),
-        content: Text(
-          '确定预约 ${lib.displayName} 的 ${seat.name} 号座位吗？'
-          '${_reservation != null ? '\n\n你已有预约，服务器可能会拒绝或替换，请以服务器提示为准。' : ''}',
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('预约'),
-          ),
-        ],
-      ),
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
     );
-    if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      final bool ok = await _service.reserveSeat(
-        session.cookie,
-        lib.libId,
-        seat.key,
-        onCookieUpdated: _onCookieUpdated,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(ok ? '预约成功：${seat.name} 号座位' : '预约未成功，座位可能已被占用'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      await _refreshReservation();
-      if (mounted) await _loadLayout(lib);
-    } catch (e) {
-      if (!mounted) return;
-      _showError(e);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _cancel() async {
-    final LibrarySession? session = _session;
-    final TraceIntReservation? reservation = _reservation;
-    if (session == null || reservation == null || _busy) return;
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext context) => AlertDialog(
-        title: const Text('取消预约'),
-        content: Text(
-          '确定取消 ${reservation.displayLib} ${reservation.seatName} 号座位的预约吗？',
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('再想想'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('取消预约'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      final String? message = await _service.cancelReservation(
-        session.cookie,
-        onCookieUpdated: _onCookieUpdated,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(message ?? '取消预约成功'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      await _refreshReservation();
-      final TraceIntLib? lib = _selectedLib;
-      if (mounted && lib != null) await _loadLayout(lib);
-    } catch (e) {
-      if (!mounted) return;
-      _showError(e);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
   }
 
   void _showError(Object error) {
-    final bool authDenied =
-        error is TraceIntException && error.authDenied;
+    if (!mounted) return;
+    final bool authDenied = error is TraceIntException && error.authDenied;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(error.toString()),
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 5),
+        duration: const Duration(seconds: 6),
         action: authDenied
             ? SnackBarAction(
                 label: '重新登录',
@@ -443,12 +337,369 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
     );
   }
 
+  Future<bool> _confirm(String title, String content, String okText) async {
+    final bool? result = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: Text(title),
+        content: Text(content),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('再想想'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(okText),
+          ),
+        ],
+      ),
+    );
+    return result == true && mounted;
+  }
+
+  // ------------------------------------------------------------ 预约操作
+
+  Future<void> _cancel() async {
+    final LibrarySession? session = _session;
+    final TraceIntReservation? r = _reservation;
+    if (session == null || r == null || _busy) return;
+    if (!await _confirm(
+      '取消预约',
+      '确定取消 ${r.displayLib} ${r.seatName} 号座位的预约吗？',
+      '取消预约',
+    )) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final String? message = await _service.cancelReservation(
+        session.cookie,
+        onCookieUpdated: _onCookieUpdated,
+      );
+      _snack(message ?? '取消预约成功');
+      await _refreshReservation();
+    } catch (e) {
+      _showError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _hold() async {
+    final LibrarySession? session = _session;
+    final TraceIntReservation? r = _reservation;
+    if (session == null || r == null || _busy) return;
+    if (!await _confirm(
+      '暂留座位',
+      '确定暂离 ${r.displayLib} ${r.seatName} 号座位吗？'
+          '请在暂离保留时间内回来，超时座位会被释放。',
+      '暂留座位',
+    )) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final int? result = await _service.holdSeat(
+        session.cookie,
+        onCookieUpdated: _onCookieUpdated,
+      );
+      _snack(result != null ? '已暂留座位（服务器返回：$result）' : '已暂留座位');
+      await _refreshReservation();
+    } catch (e) {
+      _showError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _holdCancel() async {
+    final LibrarySession? session = _session;
+    if (session == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await _service.holdCancel(
+        session.cookie,
+        onCookieUpdated: _onCookieUpdated,
+      );
+      _snack('已结束暂离，继续使用座位');
+      await _refreshReservation();
+    } catch (e) {
+      _showError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _release() async {
+    final LibrarySession? session = _session;
+    final TraceIntReservation? r = _reservation;
+    if (session == null || r == null || _busy || r.libId == null) return;
+    if (!await _confirm(
+      '退座',
+      '确定退座并释放 ${r.displayLib} ${r.seatName} 号座位吗？',
+      '退座',
+    )) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final int? result = await _service.releaseSeat(
+        session.cookie,
+        r.libId!,
+        r.seatName,
+        onCookieUpdated: _onCookieUpdated,
+      );
+      _snack(result != null ? '退座成功（服务器返回：$result）' : '退座成功');
+      await _refreshReservation();
+    } catch (e) {
+      _showError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // ------------------------------------------------------------ 签到
+
+  Future<void> _afterSignIn(String how) async {
+    final TraceIntReservation? r = _reservation;
+    if (r != null) {
+      final String mark = _markOf(r);
+      await _service.markSignedIn(mark);
+      if (mounted) setState(() => _signedMark = mark);
+    }
+    _snack('$how签到成功');
+    await _refreshReservation();
+  }
+
+  Future<void> _qrSign() async {
+    final LibrarySession? session = _session;
+    if (session == null || _busy) return;
+    final String? qrData = await Navigator.push<String>(
+      context,
+      MaterialPageRoute<String>(
+        builder: (BuildContext context) => const _LibraryQrScanScreen(),
+      ),
+    );
+    if (qrData == null || qrData.isEmpty || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final String result = await _service.offlineScan(
+        session.cookie,
+        qrData,
+        onCookieUpdated: _onCookieUpdated,
+      );
+      _snack('服务器返回：$result');
+      await _afterSignIn('二维码');
+    } catch (e) {
+      _showError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _blueSign() async {
+    final LibrarySession? session = _session;
+    if (session == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      // 权限：蓝牙扫描/连接 + 定位（Android 扫描信标需要）。
+      final Map<Permission, PermissionStatus> statuses = await <Permission>[
+        Permission.bluetoothScan,
+        Permission.bluetoothConnect,
+        Permission.locationWhenInUse,
+      ].request();
+      final bool denied = statuses.values.any(
+        (PermissionStatus s) => s.isDenied || s.isPermanentlyDenied,
+      );
+      if (denied) {
+        throw const TraceIntException(
+          '蓝牙/定位权限未授予，请在系统设置中允许后重试（现场签到需要扫描图书馆蓝牙信标）',
+        );
+      }
+      if (!await FlutterBluePlus.isSupported) {
+        throw const TraceIntException('本机不支持蓝牙');
+      }
+      final BluetoothAdapterState adapter =
+          await FlutterBluePlus.adapterState.first.timeout(
+            const Duration(seconds: 5),
+            onTimeout: () => BluetoothAdapterState.unknown,
+          );
+      if (adapter != BluetoothAdapterState.on) {
+        throw const TraceIntException('蓝牙未开启，请打开蓝牙后重试');
+      }
+
+      // 服务器下发的允许 UUID（拿不到就不过滤，扫到 iBeacon 就试）。
+      List<String> allowed = <String>[];
+      try {
+        allowed = await _service.fetchBlueDevices(
+          session.cookie,
+          onCookieUpdated: _onCookieUpdated,
+        );
+      } catch (_) {
+        allowed = <String>[];
+      }
+
+      if (!mounted) return;
+      // 扫描对话框（可取消）。
+      final _Beacon? beacon = await showDialog<_Beacon>(
+        context: context,
+        barrierDismissible: false,
+        builder: (BuildContext context) =>
+            _BeaconScanDialog(allowedUuids: allowed),
+      );
+      if (beacon == null) {
+        _snack('未扫描到图书馆蓝牙信标，请确认已到馆、靠近座位区域后重试');
+        return;
+      }
+      final String devices = base64Encode(
+        utf8.encode(
+          jsonEncode(<List<Object>>[
+            <Object>[beacon.uuid.toUpperCase(), beacon.major, beacon.minor],
+          ]),
+        ),
+      );
+      String? serverTime;
+      try {
+        serverTime = await _service.fetchServerTime(
+          _session!.cookie,
+          onCookieUpdated: _onCookieUpdated,
+        );
+      } catch (_) {
+        serverTime = null;
+      }
+      final String timestamp =
+          (serverTime != null && serverTime.isNotEmpty)
+              ? serverTime
+              : '${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
+      final String pass = _encryptSignPass(timestamp);
+      final String channel = await _service.blueSign(
+        _session!.cookie,
+        devices,
+        pass,
+        onCookieUpdated: _onCookieUpdated,
+      );
+      _snack('信标 ${beacon.uuid}（$channel）');
+      await _afterSignIn('蓝牙');
+    } catch (e) {
+      _showError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// pass = 服务器时间戳经官方 RSA-2048 公钥 PKCS#1 v1.5 加密后 Base64
+  /// （公钥取自 IGoLibrary，MIT；原为官方小程序前端硬编码公钥）。
+  String _encryptSignPass(String timestamp) {
+    final BigInt modulus = BigInt.parse(
+      'd1d9a6916e313daf878414f269ad1d8006f47d56514baee32b8cb5e4142d8632'
+      '7f66e519426adb1aa846eebc27c5f9bb83e9c51fdcc4c9153928b5f7b72f63a'
+      '4dacf8f283b14117d3af04360712df376fbed6de67c18e99a84c93addbb13b4'
+      '59e089c7a89423a92128e1bc353c3cf63819ad94d2255ccbb4540f08d01877f'
+      '610419e6d28a2e455ec576a133029f27b05edadd5b81629c7dc5e93e711562a'
+      '74a4c5c8d405cce9b9b2596373574a229105b86486eeb600f389331e5b6f339'
+      '7f8516d6f47b77e30d2c598cb1ba6b8baf5ab0796dea9f1c9c9f7ce7e3bc1e'
+      '1587ba9c9a7bd73fa5815b4d4c6b68c0d3cfa812d7aaeb2fc1ffae3614b2d70'
+      '29016953',
+      radix: 16,
+    );
+    final RSAPublicKey key = RSAPublicKey(modulus, BigInt.from(65537));
+    final PKCS1Encoding cipher = PKCS1Encoding(RSAEngine())
+      ..init(true, PublicKeyParameter<RSAPublicKey>(key));
+    final Uint8List plain = Uint8List.fromList(utf8.encode(timestamp));
+    return base64Encode(cipher.process(plain));
+  }
+
+  // ------------------------------------------------------------ 常用座位
+
+  Future<void> _reserveOften(TraceIntOftenSeat seat) async {
+    final LibrarySession? session = _session;
+    if (session == null || _busy) return;
+    if (!await _confirm(
+      '一键预约',
+      '确定预约 ${seat.displayName} 吗？'
+          '${_reservation != null ? '\n\n你已有预约，服务器可能会拒绝或替换，请以服务器提示为准。' : ''}',
+      '预约',
+    )) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final bool ok = await _service.reserveSeat(
+        session.cookie,
+        seat.libId,
+        seat.seatKey,
+        onCookieUpdated: _onCookieUpdated,
+      );
+      _snack(ok ? '预约成功：${seat.displayName}' : '预约未成功，座位可能已被占用');
+      await _refreshReservation();
+    } catch (e) {
+      _showError(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _removeOften(TraceIntOftenSeat seat) async {
+    final List<TraceIntOftenSeat> updated = _oftenSeats
+        .where(
+          (TraceIntOftenSeat s) =>
+              !(s.libId == seat.libId && s.seatKey == seat.seatKey),
+        )
+        .toList();
+    await _service.saveLocalOftenSeats(updated);
+    if (!mounted) return;
+    setState(() => _oftenSeats = updated);
+    _snack('已移除常用座位：${seat.displayName}');
+    final LibrarySession? session = _session;
+    if (session != null) {
+      try {
+        await _service.setOftenSeats(
+          session.cookie,
+          updated,
+          onCookieUpdated: _onCookieUpdated,
+        );
+      } catch (_) {
+        // 服务器同步失败不影响本地。
+      }
+    }
+  }
+
+  Future<void> _toggleLock(TraceIntLib lib) async {
+    final LibrarySession? session = _session;
+    if (session == null) return;
+    final bool isLocked = session.lockedLibId == lib.libId;
+    final LibrarySession updated = isLocked
+        ? session.copyWith(clearLockedLib: true)
+        : session.copyWith(
+            lockedLibId: lib.libId,
+            lockedLibName: lib.displayName,
+          );
+    await _service.saveSession(updated);
+    if (!mounted) return;
+    setState(() => _session = updated);
+    _snack(isLocked ? '已取消锁定场馆' : '已锁定场馆：${lib.displayName}');
+  }
+
+  Future<void> _openSeatMap(TraceIntLib lib) async {
+    final LibrarySession? session = _session;
+    if (session == null) return;
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute<bool>(
+        builder: (BuildContext context) =>
+            LibrarySeatMapScreen(lib: lib, session: session),
+      ),
+    );
+    if (mounted) _load();
+  }
+
+  // ------------------------------------------------------------ 界面
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colorScheme = theme.colorScheme;
-    final LibrarySession? session = _session;
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('图书馆选座'),
@@ -474,15 +725,12 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
           ),
         ],
       ),
-      body: _buildBody(theme, colorScheme, session),
+      body: _buildBody(theme, colorScheme),
     );
   }
 
-  Widget _buildBody(
-    ThemeData theme,
-    ColorScheme colorScheme,
-    LibrarySession? session,
-  ) {
+  Widget _buildBody(ThemeData theme, ColorScheme colorScheme) {
+    final LibrarySession? session = _session;
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -556,8 +804,61 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
             _buildReservationCard(theme, colorScheme, _reservation!),
             const SizedBox(height: 16),
           ],
+          Row(
+            children: <Widget>[
+              Icon(Icons.star_outline, size: 18, color: colorScheme.primary),
+              const SizedBox(width: 6),
+              Text(
+                '常用座位',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (_oftenSeats.isEmpty)
+            Text(
+              '暂无常用座位。进入场馆座位图，点座位时可收藏为常用座位，之后在这里一键预约。',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            )
+          else
+            ..._oftenSeats.map(
+              (TraceIntOftenSeat seat) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  elevation: 0,
+                  color: colorScheme.surfaceContainerLow,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(color: colorScheme.outlineVariant),
+                  ),
+                  child: ListTile(
+                    leading: Icon(Icons.star, color: colorScheme.primary),
+                    title: Text(seat.displayName),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        FilledButton.tonal(
+                          onPressed: _busy ? null : () => _reserveOften(seat),
+                          child: const Text('一键预约'),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline),
+                          tooltip: '移除常用座位',
+                          onPressed: _busy ? null : () => _removeOften(seat),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          const SizedBox(height: 16),
           Text(
-            '场馆',
+            '场馆（点场馆进入选座）',
             style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w600,
             ),
@@ -571,44 +872,35 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
               ),
             )
           else
-            ..._libs.map(
-              (TraceIntLib lib) => Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: _buildLibCard(theme, colorScheme, lib),
+            Container(
+              // 场馆太多时在限定区域内上下滑动，不拉长整页。
+              height: 380,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: colorScheme.outlineVariant),
               ),
-            ),
-          const SizedBox(height: 8),
-          if (_selectedLib != null) ...<Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    '座位图 · ${_selectedLib!.displayName}',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Scrollbar(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.all(8),
+                    itemCount: _libs.length,
+                    itemBuilder: (BuildContext context, int i) {
+                      final TraceIntLib lib = _libs[i];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _buildLibCard(theme, colorScheme, lib),
+                      );
+                    },
                   ),
                 ),
-                if (_layout != null)
-                  Text(
-                    '空座 ${_layout!.seatsFree} / 共 ${_layout!.seatsTotal}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-              ],
+              ),
             ),
-            const SizedBox(height: 8),
-            _buildSeatMapArea(theme, colorScheme),
-            if (_rule != null) ...<Widget>[
-              const SizedBox(height: 12),
-              _buildRuleCard(theme, colorScheme, _rule!),
-            ],
-          ],
           const SizedBox(height: 16),
           Text(
             '仅供学习研究，请遵守学校图书馆与平台规则；'
-            '预约后请按时到馆签到，爽约可能被限制预约。',
+            '预约后请按时到馆签到，爽约可能被限制预约。'
+            '蓝牙/二维码签到须本人在馆内现场操作。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: colorScheme.outline,
             ),
@@ -618,11 +910,25 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
     );
   }
 
+  String _tsText(int? seconds) {
+    if (seconds == null || seconds <= 0) return '';
+    return _formatDateTime(
+      DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+    );
+  }
+
   Widget _buildReservationCard(
     ThemeData theme,
     ColorScheme colorScheme,
-    TraceIntReservation reservation,
+    TraceIntReservation r,
   ) {
+    final bool holding = r.isHolding;
+    final bool signed = _signedIn;
+    final String stateText = holding
+        ? '暂离中'
+        : signed
+            ? '使用中（已签到）'
+            : '已预约（未签到）';
     return Card(
       elevation: 0,
       color: colorScheme.primaryContainer.withValues(alpha: 0.5),
@@ -637,7 +943,7 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
                 Icon(Icons.event_seat, color: colorScheme.primary),
                 const SizedBox(width: 8),
                 Text(
-                  '我的预约',
+                  '我的预约 · $stateText',
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
@@ -646,33 +952,109 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              '${reservation.displayLib} · ${reservation.seatName} 号座位',
+              '${r.displayLib} · ${r.seatName} 号座位',
               style: theme.textTheme.bodyLarge,
             ),
-            if (reservation.expDateStr != null)
+            if (r.expDateStr != null)
               Text(
-                '到期：${reservation.expDateStr}'
-                '${reservation.diffStr != null ? '（${reservation.diffStr}）' : ''}',
+                '到期：${r.expDateStr}'
+                '${r.diffStr != null ? '（${r.diffStr}）' : ''}',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
               ),
-            if (reservation.validateDate != null)
+            if (!signed && !holding && r.validateDateTs != null &&
+                r.validateDateTs! > 0)
               Text(
-                '签到时间：${reservation.validateDate}',
+                '签到截止：${_tsText(r.validateDateTs)}',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            if (holding)
+              Text(
+                '暂离保留至：${_tsText(r.holdDateTs)}',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            if (r.status != null)
+              Text(
+                '服务器状态码：${r.status}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.outline,
                 ),
               ),
             const SizedBox(height: 12),
-            OutlinedButton(
-              onPressed: _busy ? null : _cancel,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: colorScheme.error,
-                side: BorderSide(color: colorScheme.error),
-              ),
-              child: const Text('取消预约'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                if (!signed && !holding) ...<Widget>[
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _blueSign,
+                    icon: const Icon(Icons.bluetooth),
+                    label: const Text('蓝牙签到'),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed:
+                        (_busy || (r.forbidQrValid?.isNotEmpty ?? false))
+                            ? null
+                            : _qrSign,
+                    icon: const Icon(Icons.qr_code_scanner),
+                    label: const Text('二维码签到'),
+                  ),
+                  OutlinedButton(
+                    onPressed: _busy ? null : _cancel,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colorScheme.error,
+                      side: BorderSide(color: colorScheme.error),
+                    ),
+                    child: const Text('取消预约'),
+                  ),
+                ],
+                if (signed && !holding) ...<Widget>[
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _hold,
+                    icon: const Icon(Icons.pause_circle_outline),
+                    label: const Text('暂留座位'),
+                  ),
+                  OutlinedButton(
+                    onPressed: _busy ? null : _release,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colorScheme.error,
+                      side: BorderSide(color: colorScheme.error),
+                    ),
+                    child: const Text('退座'),
+                  ),
+                ],
+                if (holding) ...<Widget>[
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _holdCancel,
+                    icon: const Icon(Icons.play_circle_outline),
+                    label: const Text('回来继续使用'),
+                  ),
+                  OutlinedButton(
+                    onPressed: _busy ? null : _release,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colorScheme.error,
+                      side: BorderSide(color: colorScheme.error),
+                    ),
+                    child: const Text('退座'),
+                  ),
+                ],
+              ],
             ),
+            if (!signed && !holding &&
+                (r.forbidQrValid?.isNotEmpty ?? false)) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(
+                '服务器提示禁止二维码签到：${r.forbidQrValid}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.error,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -684,18 +1066,13 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
     ColorScheme colorScheme,
     TraceIntLib lib,
   ) {
-    final bool selected = _selectedLib?.libId == lib.libId;
     final bool locked = _session?.lockedLibId == lib.libId;
     return Card(
       elevation: 0,
-      color: selected
-          ? colorScheme.primaryContainer.withValues(alpha: 0.5)
-          : colorScheme.surfaceContainerLow,
+      color: colorScheme.surfaceContainerLow,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: selected
-            ? BorderSide(color: colorScheme.primary, width: 2)
-            : BorderSide(color: colorScheme.outlineVariant),
+        side: BorderSide(color: colorScheme.outlineVariant),
       ),
       child: ListTile(
         title: Text(lib.displayName),
@@ -706,104 +1083,299 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
             color: colorScheme.onSurfaceVariant,
           ),
         ),
-        trailing: IconButton(
-          icon: Icon(locked ? Icons.lock : Icons.lock_open_outlined),
-          tooltip: locked ? '取消锁定' : '锁定场馆',
-          color: locked ? colorScheme.primary : colorScheme.outline,
-          onPressed: () => _toggleLock(lib),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            IconButton(
+              icon: Icon(locked ? Icons.lock : Icons.lock_open_outlined),
+              tooltip: locked ? '取消锁定' : '锁定场馆',
+              color: locked ? colorScheme.primary : colorScheme.outline,
+              onPressed: () => _toggleLock(lib),
+            ),
+            const Icon(Icons.chevron_right_rounded),
+          ],
         ),
-        onTap: _layoutLoading ? null : () => _loadLayout(lib),
+        onTap: _busy ? null : () => _openSeatMap(lib),
       ),
     );
   }
+}
 
-  Widget _buildSeatMapArea(ThemeData theme, ColorScheme colorScheme) {
-    if (_layoutLoading) {
-      return const Padding(
-        padding: EdgeInsets.all(32),
-        child: Center(child: CircularProgressIndicator()),
+/// 二级界面：单个场馆的座位图选座。
+class LibrarySeatMapScreen extends StatefulWidget {
+  final TraceIntLib lib;
+  final LibrarySession session;
+
+  const LibrarySeatMapScreen({
+    super.key,
+    required this.lib,
+    required this.session,
+  });
+
+  @override
+  State<LibrarySeatMapScreen> createState() => _LibrarySeatMapScreenState();
+}
+
+class _LibrarySeatMapScreenState extends State<LibrarySeatMapScreen> {
+  final TraceIntService _service = TraceIntService();
+  late LibrarySession _session;
+  TraceIntLayout? _layout;
+  TraceIntRule? _rule;
+  List<TraceIntOftenSeat> _oftenSeats = const <TraceIntOftenSeat>[];
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _session = widget.session;
+    _load();
+  }
+
+  void _onCookieUpdated(String newCookie) {
+    _session = _session.copyWith(cookie: newCookie);
+    _service.saveSession(_session);
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final TraceIntLayout layout = await _service.fetchLayout(
+        _session.cookie,
+        widget.lib.libId,
+        onCookieUpdated: _onCookieUpdated,
       );
+      TraceIntRule? rule;
+      try {
+        rule = await _service.fetchRule(
+          _session.cookie,
+          widget.lib.libId,
+          onCookieUpdated: _onCookieUpdated,
+        );
+      } catch (_) {
+        rule = null;
+      }
+      final List<TraceIntOftenSeat> often =
+          await _service.loadLocalOftenSeats();
+      if (!mounted) return;
+      setState(() {
+        _layout = layout;
+        _rule = rule;
+        _oftenSeats = often;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
     }
-    if (_layoutError != null) {
-      return Card(
-        elevation: 0,
-        color: colorScheme.errorContainer.withValues(alpha: 0.4),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
+    );
+  }
+
+  bool _isOften(TraceIntSeat seat) => _oftenSeats.any(
+        (TraceIntOftenSeat s) =>
+            s.libId == widget.lib.libId && s.seatKey == seat.key,
+      );
+
+  Future<void> _toggleOften(TraceIntSeat seat) async {
+    final List<TraceIntOftenSeat> updated = List<TraceIntOftenSeat>.of(
+      _oftenSeats,
+    );
+    if (_isOften(seat)) {
+      updated.removeWhere(
+        (TraceIntOftenSeat s) =>
+            s.libId == widget.lib.libId && s.seatKey == seat.key,
+      );
+      _snack('已取消收藏 ${seat.name} 号座位');
+    } else {
+      updated.add(
+        TraceIntOftenSeat(
+          libId: widget.lib.libId,
+          libName: widget.lib.displayName,
+          seatKey: seat.key,
+          seatName: seat.name,
+        ),
+      );
+      _snack('已收藏为常用座位：${widget.lib.displayName} ${seat.name} 号');
+    }
+    await _service.saveLocalOftenSeats(updated);
+    if (!mounted) return;
+    setState(() => _oftenSeats = updated);
+    try {
+      await _service.setOftenSeats(
+        _session.cookie,
+        updated,
+        onCookieUpdated: _onCookieUpdated,
+      );
+    } catch (_) {
+      // 服务器同步失败不影响本地收藏。
+    }
+  }
+
+  Future<void> _onSeatTap(TraceIntSeat seat) async {
+    if (_busy) return;
+    final bool often = _isOften(seat);
+    final String? action = await showDialog<String>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: Text('${seat.name} 号座位'),
+        content: Text(
+          seat.isFree
+              ? '${widget.lib.displayName}，当前空座。'
+              : '${widget.lib.displayName}，当前已被占用'
+                  '${seat.seatStatus == 4 ? '（暂离）' : ''}。',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+          TextButton.icon(
+            onPressed: () => Navigator.pop(context, 'often'),
+            icon: Icon(often ? Icons.star : Icons.star_outline),
+            label: Text(often ? '取消收藏' : '收藏为常用座位'),
+          ),
+          if (seat.isFree)
+            FilledButton(
+              onPressed: () => Navigator.pop(context, 'reserve'),
+              child: const Text('预约'),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'often') {
+      await _toggleOften(seat);
+    } else if (action == 'reserve') {
+      await _reserve(seat);
+    }
+  }
+
+  Future<void> _reserve(TraceIntSeat seat) async {
+    setState(() => _busy = true);
+    try {
+      final bool ok = await _service.reserveSeat(
+        _session.cookie,
+        widget.lib.libId,
+        seat.key,
+        onCookieUpdated: _onCookieUpdated,
+      );
+      _snack(ok ? '预约成功：${seat.name} 号座位' : '预约未成功，座位可能已被占用');
+      if (ok && mounted) {
+        Navigator.pop(context, true);
+        return;
+      }
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString()),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colorScheme = theme.colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.lib.displayName),
+        actions: <Widget>[
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: '刷新座位图',
+            onPressed: _loading || _busy ? null : _load,
+          ),
+        ],
+      ),
+      body: _buildBody(theme, colorScheme),
+    );
+  }
+
+  Widget _buildBody(ThemeData theme, ColorScheme colorScheme) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return Center(
         child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text('座位图加载失败：$_layoutError'),
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(Icons.error_outline, size: 48, color: colorScheme.error),
+              const SizedBox(height: 12),
+              Text('座位图加载失败：$_error', textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: _load, child: const Text('重试')),
+            ],
+          ),
         ),
       );
     }
     final TraceIntLayout? layout = _layout;
-    if (layout == null) return const SizedBox.shrink();
-    if (layout.seats.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(16),
-        child: Text('该场馆暂无座位图数据'),
-      );
+    if (layout == null || layout.seats.isEmpty) {
+      return const Center(child: Text('该场馆暂无座位图数据'));
     }
-
-    const double cell = 36;
-    final int widthCells = layout.maxX > 0
-        ? layout.maxX + 1
-        : layout.seats.map((TraceIntSeat s) => s.x).reduce(
-                (int a, int b) => a > b ? a : b,
-              ) +
-              1;
-    final int heightCells = layout.maxY > 0
-        ? layout.maxY + 1
-        : layout.seats.map((TraceIntSeat s) => s.y).reduce(
-                (int a, int b) => a > b ? a : b,
-              ) +
-              1;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        _buildLegend(theme, colorScheme),
-        const SizedBox(height: 8),
-        Container(
-          height: 420,
-          decoration: BoxDecoration(
-            color: colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: colorScheme.outlineVariant),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: InteractiveViewer(
-              minScale: 0.3,
-              maxScale: 3,
-              boundaryMargin: const EdgeInsets.all(80),
-              child: SizedBox(
-                width: widthCells * cell,
-                height: heightCells * cell,
-                child: Stack(
-                  children: layout.seats
-                      .map(
-                        (TraceIntSeat seat) => Positioned(
-                          left: seat.x * cell,
-                          top: seat.y * cell,
-                          width: cell,
-                          height: cell,
-                          child: _buildSeatCell(theme, colorScheme, seat),
-                        ),
-                      )
-                      .toList(),
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '座位图',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
+              Text(
+                '空座 ${layout.seatsFree} / 共 ${layout.seatsTotal}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _buildLegend(theme, colorScheme),
+          const SizedBox(height: 8),
+          _buildSeatMap(theme, colorScheme, layout),
+          const SizedBox(height: 4),
+          Text(
+            '双指缩放/拖动查看，点座位可预约或收藏为常用座位',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.outline,
             ),
           ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '双指缩放/拖动查看，点空座预约',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: colorScheme.outline,
-          ),
-        ),
-      ],
+          if (_rule != null) ...<Widget>[
+            const SizedBox(height: 12),
+            _buildRuleCard(theme, colorScheme, _rule!),
+          ],
+        ],
+      ),
     );
   }
 
@@ -835,7 +1407,22 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
         item(colorScheme.surfaceContainerHighest, '已占'),
         item(Colors.orange.shade100, '暂离'),
         item(Colors.blue.shade100, '平台已选'),
+        item(Colors.amber.shade200, '常用座位'),
       ],
+    );
+  }
+
+  Widget _buildSeatMap(
+    ThemeData theme,
+    ColorScheme colorScheme,
+    TraceIntLayout layout,
+  ) {
+    return _SeatMapView(
+      layout: layout,
+      cellBuilder: (TraceIntSeat seat) =>
+          _buildSeatCell(theme, colorScheme, seat),
+      background: colorScheme.surfaceContainerLow,
+      borderColor: colorScheme.outlineVariant,
     );
   }
 
@@ -847,10 +1434,11 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
     if (!seat.isSeat) {
       return _buildFacilityCell(theme, colorScheme, seat);
     }
+    final bool often = _isOften(seat);
     Color background;
     Color foreground;
     if (!seat.occupied) {
-      background = Colors.green.shade100;
+      background = often ? Colors.amber.shade200 : Colors.green.shade100;
       foreground = Colors.green.shade900;
     } else if (seat.seatStatus == 4) {
       background = Colors.orange.shade100;
@@ -869,32 +1457,29 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
         borderRadius: BorderRadius.circular(6),
         child: InkWell(
           borderRadius: BorderRadius.circular(6),
-          onTap: _busy
-              ? null
-              : () {
-                  if (seat.isFree) {
-                    _reserve(seat);
-                  } else {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('${seat.name} 号座位已被占用'),
-                        behavior: SnackBarBehavior.floating,
-                        duration: const Duration(seconds: 2),
-                      ),
-                    );
-                  }
-                },
-          child: Center(
-            child: Text(
-              seat.name,
-              style: TextStyle(
-                fontSize: seat.name.length > 3 ? 9 : 11,
-                color: foreground,
-                fontWeight: seat.isFree ? FontWeight.w600 : FontWeight.normal,
+          onTap: _busy ? null : () => _onSeatTap(seat),
+          child: Stack(
+            children: <Widget>[
+              Center(
+                child: Text(
+                  seat.name,
+                  style: TextStyle(
+                    fontSize: seat.name.length > 3 ? 9 : 11,
+                    color: foreground,
+                    fontWeight:
+                        seat.isFree ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.clip,
+                ),
               ),
-              maxLines: 1,
-              overflow: TextOverflow.clip,
-            ),
+              if (often)
+                const Positioned(
+                  top: 0,
+                  right: 0,
+                  child: Icon(Icons.star, size: 10, color: Colors.amber),
+                ),
+            ],
           ),
         ),
       ),
@@ -1004,6 +1589,319 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
   }
 }
 
+
+/// 座位图视图：初始完整显示全场馆（fit 全图并居中），
+/// 双指缩放/拖动查看细节，边缘座位不被裁剪。
+class _SeatMapView extends StatefulWidget {
+  final TraceIntLayout layout;
+  final Widget Function(TraceIntSeat seat) cellBuilder;
+  final Color background;
+  final Color borderColor;
+
+  const _SeatMapView({
+    required this.layout,
+    required this.cellBuilder,
+    required this.background,
+    required this.borderColor,
+  });
+
+  @override
+  State<_SeatMapView> createState() => _SeatMapViewState();
+}
+
+class _SeatMapViewState extends State<_SeatMapView> {
+  static const double _cell = 36;
+  static const double _padding = 12;
+  final TransformationController _controller = TransformationController();
+  Size? _fittedFor;
+  Matrix4? _fitMatrix;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<TraceIntSeat> seats = widget.layout.seats;
+    // 坐标范围以座位数据本身为准（max_x/max_y 语义不一，且坐标未必从 0 开始），
+    // 归一化后加边距，边缘座位不被画布截断。
+    int minX = seats.first.x, maxX = seats.first.x;
+    int minY = seats.first.y, maxY = seats.first.y;
+    for (final TraceIntSeat seat in seats) {
+      if (seat.x < minX) minX = seat.x;
+      if (seat.x > maxX) maxX = seat.x;
+      if (seat.y < minY) minY = seat.y;
+      if (seat.y > maxY) maxY = seat.y;
+    }
+    final double contentW = (maxX - minX + 1) * _cell + _padding * 2;
+    final double contentH = (maxY - minY + 1) * _cell + _padding * 2;
+
+    return Container(
+      height: 480,
+      decoration: BoxDecoration(
+        color: widget.background,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: widget.borderColor),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final Size viewport = Size(
+              constraints.maxWidth,
+              constraints.maxHeight,
+            );
+            if (_fittedFor != viewport) {
+              _fittedFor = viewport;
+              // 初始 fit 全图：等比缩放至完整可见并居中。
+              final double scaleX = viewport.width / contentW;
+              final double scaleY = viewport.height / contentH;
+              final double scale = scaleX < scaleY ? scaleX : scaleY;
+              final double dx = (viewport.width - contentW * scale) / 2;
+              final double dy = (viewport.height - contentH * scale) / 2;
+              _fitMatrix = Matrix4.identity()
+                ..translateByDouble(dx, dy, 0, 1)
+                ..scaleByDouble(scale, scale, scale, 1);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted || _fitMatrix == null) return;
+                _controller.value = _fitMatrix!.clone();
+              });
+            }
+            return InteractiveViewer(
+              transformationController: _controller,
+              minScale: 0.05,
+              maxScale: 4,
+              boundaryMargin: const EdgeInsets.all(120),
+              constrained: false,
+              child: SizedBox(
+                width: contentW,
+                height: contentH,
+                child: Stack(
+                  children: seats
+                      .map(
+                        (TraceIntSeat seat) => Positioned(
+                          left: _padding + (seat.x - minX) * _cell,
+                          top: _padding + (seat.y - minY) * _cell,
+                          width: _cell,
+                          height: _cell,
+                          child: widget.cellBuilder(seat),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// 扫到的 iBeacon。
+class _Beacon {
+  final String uuid;
+  final int major;
+  final int minor;
+  final int rssi;
+
+  const _Beacon(this.uuid, this.major, this.minor, this.rssi);
+}
+
+/// 蓝牙信标扫描对话框：扫 12 秒，返回信号最强且 UUID 在允许列表内的
+/// iBeacon（允许列表为空则返回最强的任意 iBeacon），取消/超时返回 null。
+class _BeaconScanDialog extends StatefulWidget {
+  final List<String> allowedUuids;
+
+  const _BeaconScanDialog({required this.allowedUuids});
+
+  @override
+  State<_BeaconScanDialog> createState() => _BeaconScanDialogState();
+}
+
+class _BeaconScanDialogState extends State<_BeaconScanDialog> {
+  StreamSubscription<List<ScanResult>>? _sub;
+  Timer? _timer;
+  final Map<String, _Beacon> _found = <String, _Beacon>{};
+  int _secondsLeft = 12;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  Future<void> _start() async {
+    _sub = FlutterBluePlus.scanResults.listen((List<ScanResult> results) {
+      for (final ScanResult r in results) {
+        final _Beacon? beacon = _parseIBeacon(r);
+        if (beacon == null) continue;
+        if (widget.allowedUuids.isNotEmpty &&
+            !widget.allowedUuids.contains(beacon.uuid.toUpperCase())) {
+          continue;
+        }
+        final String key = '${beacon.uuid}|${beacon.major}|${beacon.minor}';
+        final _Beacon? old = _found[key];
+        if (old == null || beacon.rssi > old.rssi) {
+          _found[key] = beacon;
+        }
+      }
+      if (mounted) setState(() {});
+    });
+    try {
+      await FlutterBluePlus.startScan(
+        timeout: const Duration(seconds: 12),
+        androidUsesFineLocation: true,
+      );
+    } catch (_) {
+      // 扫描启动失败按超时处理。
+    }
+    _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
+      if (!mounted) return;
+      setState(() => _secondsLeft--);
+      if (_secondsLeft <= 0) _finish();
+    });
+  }
+
+  /// iBeacon manufacturer data：公司标识 0x004C，前缀 0x02 0x15，
+  /// 随后 UUID 16 字节、Major/Minor 大端各 2 字节。
+  _Beacon? _parseIBeacon(ScanResult r) {
+    final List<int>? data = r.advertisementData.manufacturerData[0x004C];
+    if (data == null || data.length < 23) return null;
+    if (data[0] != 0x02 || data[1] != 0x15) return null;
+    final StringBuffer hex = StringBuffer();
+    for (int i = 2; i < 18; i++) {
+      hex.write(data[i].toRadixString(16).padLeft(2, '0'));
+    }
+    final String h = hex.toString().toUpperCase();
+    final String uuid =
+        '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}'
+        '-${h.substring(16, 20)}-${h.substring(20)}';
+    final int major = (data[18] << 8) | data[19];
+    final int minor = (data[20] << 8) | data[21];
+    return _Beacon(uuid, major, minor, r.rssi);
+  }
+
+  void _finish() {
+    _timer?.cancel();
+    FlutterBluePlus.stopScan();
+    if (!mounted) return;
+    if (_found.isEmpty) {
+      Navigator.pop(context);
+      return;
+    }
+    final List<_Beacon> sorted = _found.values.toList()
+      ..sort((_Beacon a, _Beacon b) => b.rssi.compareTo(a.rssi));
+    Navigator.pop(context, sorted.first);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _sub?.cancel();
+    FlutterBluePlus.stopScan();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('蓝牙签到'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          const CircularProgressIndicator(),
+          const SizedBox(height: 16),
+          Text(
+            '正在扫描图书馆蓝牙信标…（$_secondsLeft 秒）\n'
+            '已发现 ${_found.length} 个信标，请确认本人在馆内。',
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () {
+            _timer?.cancel();
+            FlutterBluePlus.stopScan();
+            Navigator.pop(context);
+          },
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _found.isEmpty ? null : _finish,
+          child: const Text('立即签到'),
+        ),
+      ],
+    );
+  }
+}
+
+/// 二维码签到扫码页：扫座位二维码，内容原样返回。
+class _LibraryQrScanScreen extends StatefulWidget {
+  const _LibraryQrScanScreen();
+
+  @override
+  State<_LibraryQrScanScreen> createState() => _LibraryQrScanScreenState();
+}
+
+class _LibraryQrScanScreenState extends State<_LibraryQrScanScreen> {
+  final MobileScannerController _controller = MobileScannerController();
+  bool _done = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('二维码签到')),
+      body: Stack(
+        children: <Widget>[
+          MobileScanner(
+            controller: _controller,
+            onDetect: (BarcodeCapture capture) {
+              if (_done) return;
+              final Barcode? barcode = capture.barcodes.firstOrNull;
+              final String? value = barcode?.rawValue;
+              if (value != null && value.isNotEmpty) {
+                _done = true;
+                Navigator.pop(context, value);
+              }
+            },
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 32,
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Text(
+                  '扫描座位上的二维码完成签到',
+                  style: TextStyle(color: Colors.white),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 图书馆登录设置页（设置页入口）：扫码授权、粘贴链接、状态与过期。
 class LibrarySettingsScreen extends StatefulWidget {
   const LibrarySettingsScreen({super.key});
@@ -1020,6 +1918,10 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
   bool _loggingIn = false;
   String? _error;
   String? _lastDetectedCode;
+  bool _keepAliveEnabled = true;
+  int _keepAliveInterval = 5;
+  DateTime? _keepAliveLastAt;
+  String? _keepAliveResult;
 
   @override
   void initState() {
@@ -1045,8 +1947,15 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
 
   Future<void> _loadSession() async {
     final LibrarySession? session = await _service.loadSession();
+    final status = await LibraryKeepAlive.instance.status();
     if (!mounted) return;
-    setState(() => _session = session);
+    setState(() {
+      _session = session;
+      _keepAliveEnabled = status.enabled;
+      _keepAliveInterval = status.intervalMin;
+      _keepAliveLastAt = status.lastAt;
+      _keepAliveResult = status.result;
+    });
   }
 
   /// 剪贴板自动识别带 code 的授权链接。
@@ -1113,6 +2022,7 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
       } catch (_) {
         // 提醒安排失败不影响登录本身。
       }
+      LibraryKeepAlive.instance.start();
       if (!mounted) return;
       setState(() {
         _session = session;
@@ -1215,6 +2125,8 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
         padding: const EdgeInsets.all(16),
         children: <Widget>[
           _buildStatusCard(theme, colorScheme, session),
+          const SizedBox(height: 16),
+          _buildKeepAliveCard(theme, colorScheme),
           const SizedBox(height: 16),
           Card(
             elevation: 0,
@@ -1330,6 +2242,95 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
             ),
           ],
         ],
+      ),
+    );
+  }
+
+
+  Widget _buildKeepAliveCard(ThemeData theme, ColorScheme colorScheme) {
+    return Card(
+      elevation: 0,
+      color: colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(Icons.favorite_border, color: colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '登录保活续期',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Switch(
+                  value: _keepAliveEnabled,
+                  onChanged: (bool value) async {
+                    setState(() => _keepAliveEnabled = value);
+                    await LibraryKeepAlive.instance.setEnabled(value);
+                    await _loadSession();
+                  },
+                ),
+              ],
+            ),
+            Text(
+              '登录凭证约 2 小时过期。开启后 App 存活期间每隔一段时间发一次'
+              '轻量请求，服务器下发新凭证就自动续期；App 被系统杀死后保活停止，'
+              '过期前 10 分钟仍会提醒，点提醒直达本页快速重登。',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                const Text('保活间隔'),
+                const SizedBox(width: 12),
+                for (final int minutes in <int>[3, 5, 10, 15]) ...<Widget>[
+                  ChoiceChip(
+                    label: Text('$minutes 分钟'),
+                    selected: _keepAliveInterval == minutes,
+                    onSelected: _keepAliveEnabled
+                        ? (_) async {
+                            setState(() => _keepAliveInterval = minutes);
+                            await LibraryKeepAlive.instance
+                                .setIntervalMinutes(minutes);
+                          }
+                        : null,
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _keepAliveLastAt == null
+                  ? '上次保活：暂无记录（登录后等待一个间隔，或点下方按钮立即试一次）'
+                  : '上次保活：${_formatDateTime(_keepAliveLastAt!)}'
+                      '${_keepAliveResult != null ? '\n$_keepAliveResult' : ''}',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _keepAliveEnabled
+                  ? () async {
+                      await LibraryKeepAlive.instance.ping(force: true);
+                      await _loadSession();
+                    }
+                  : null,
+              icon: const Icon(Icons.refresh),
+              label: const Text('立即保活一次'),
+            ),
+          ],
+        ),
       ),
     );
   }

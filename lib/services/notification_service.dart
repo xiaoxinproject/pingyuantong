@@ -119,10 +119,23 @@ class NotificationService {
     debugPrint('通知服务初始化完成');
   }
 
-  /// 通知点击回调
+  /// 通知点击回调（由 main 注入跳转逻辑，如图书馆过期提醒直达设置页）。
+  static void Function(String? payload)? onNotificationTap;
+
   void _onNotificationTapped(NotificationResponse response) {
     debugPrint('通知被点击: ${response.payload}');
-    // 可以在这里处理点击通知后的跳转逻辑
+    onNotificationTap?.call(response.payload);
+  }
+
+  /// 冷启动时若由通知点开，返回其 payload。
+  Future<String?> launchPayload() async {
+    if (!_isInitialized) await initialize();
+    final NotificationAppLaunchDetails? details =
+        await _notifications.getNotificationAppLaunchDetails();
+    if (details?.didNotificationLaunchApp ?? false) {
+      return details?.notificationResponse?.payload;
+    }
+    return null;
   }
 
   /// 请求通知权限
