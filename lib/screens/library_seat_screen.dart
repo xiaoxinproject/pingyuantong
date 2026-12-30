@@ -1336,10 +1336,14 @@ class _LibrarySeatMapScreenState extends State<LibrarySeatMapScreen> {
     if (layout == null || layout.seats.isEmpty) {
       return const Center(child: Text('该场馆暂无座位图数据'));
     }
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+    // 座位图不能放在 ListView/RefreshIndicator 里：父级纵向滚动手势会
+    // 抢走 InteractiveViewer 的双指缩放（真机反馈无法双指缩放）。
+    // 改为固定 Column 布局，座位图 Expanded 独占手势，规则卡单独滚动；
+    // 刷新走 AppBar 刷新按钮。
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Row(
             children: <Widget>[
@@ -1362,7 +1366,7 @@ class _LibrarySeatMapScreenState extends State<LibrarySeatMapScreen> {
           const SizedBox(height: 8),
           _buildLegend(theme, colorScheme),
           const SizedBox(height: 8),
-          _buildSeatMap(theme, colorScheme, layout),
+          Expanded(child: _buildSeatMap(theme, colorScheme, layout)),
           const SizedBox(height: 4),
           Text(
             '双指缩放/拖动查看，点座位可预约或收藏为常用座位',
@@ -1372,7 +1376,12 @@ class _LibrarySeatMapScreenState extends State<LibrarySeatMapScreen> {
           ),
           if (_rule != null) ...<Widget>[
             const SizedBox(height: 12),
-            _buildRuleCard(theme, colorScheme, _rule!),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 132),
+              child: SingleChildScrollView(
+                child: _buildRuleCard(theme, colorScheme, _rule!),
+              ),
+            ),
           ],
         ],
       ),
@@ -1639,7 +1648,6 @@ class _SeatMapViewState extends State<_SeatMapView> {
     final double contentH = (maxY - minY + 1) * _cell + _padding * 2;
 
     return Container(
-      height: 480,
       decoration: BoxDecoration(
         color: widget.background,
         borderRadius: BorderRadius.circular(16),
@@ -1653,17 +1661,20 @@ class _SeatMapViewState extends State<_SeatMapView> {
               constraints.maxWidth,
               constraints.maxHeight,
             );
+            // fit 比例随场馆大小变化，缩放上下限按 fit 比例动态给：
+            // minScale 不高于 fit（否则初始矩阵低于下限、首次缩放跳变），
+            // maxScale 至少放大到 fit 的 8 倍看清单个座位。
+            final double scaleX = viewport.width / contentW;
+            final double scaleY = viewport.height / contentH;
+            final double fitScale = scaleX < scaleY ? scaleX : scaleY;
             if (_fittedFor != viewport) {
               _fittedFor = viewport;
               // 初始 fit 全图：等比缩放至完整可见并居中。
-              final double scaleX = viewport.width / contentW;
-              final double scaleY = viewport.height / contentH;
-              final double scale = scaleX < scaleY ? scaleX : scaleY;
-              final double dx = (viewport.width - contentW * scale) / 2;
-              final double dy = (viewport.height - contentH * scale) / 2;
+              final double dx = (viewport.width - contentW * fitScale) / 2;
+              final double dy = (viewport.height - contentH * fitScale) / 2;
               _fitMatrix = Matrix4.identity()
                 ..translateByDouble(dx, dy, 0, 1)
-                ..scaleByDouble(scale, scale, scale, 1);
+                ..scaleByDouble(fitScale, fitScale, fitScale, 1);
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (!mounted || _fitMatrix == null) return;
                 _controller.value = _fitMatrix!.clone();
@@ -1671,8 +1682,8 @@ class _SeatMapViewState extends State<_SeatMapView> {
             }
             return InteractiveViewer(
               transformationController: _controller,
-              minScale: 0.05,
-              maxScale: 4,
+              minScale: fitScale * 0.8,
+              maxScale: fitScale * 8 > 4 ? fitScale * 8 : 4,
               boundaryMargin: const EdgeInsets.all(120),
               constrained: false,
               child: SizedBox(
