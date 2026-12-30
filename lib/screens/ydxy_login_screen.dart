@@ -5,6 +5,7 @@
 /// I萍院 账号本身在账号管理里配置，与本页功能入口分开。
 library;
 
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -618,6 +619,252 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
   bool _loading = true;
   String? _loadError;
 
+  /// 一卡通探测：跳转轨迹（凭证值已打码）。
+  final List<String> _navTrail = <String>[];
+
+  bool get _isEcard => widget.title == '一卡通' || widget.entry?.name == '一卡通';
+
+  static bool _sensitiveKey(String key) {
+    final String k = key.toLowerCase();
+    if (k.contains('customer')) return false;
+    return k.contains('token') ||
+        k.contains('ticket') ||
+        k.contains('session') ||
+        k.contains('auth') ||
+        k.contains('password') ||
+        k.contains('secret') ||
+        k.contains('sign') ||
+        k == 'code' ||
+        k.endsWith('_code') ||
+        k.contains('parm') ||
+        k.contains('key');
+  }
+
+  /// URL 脱敏：保留域名/路径/参数名，凭证类参数值打码，
+  /// customerCode 等非敏感短值保留。
+  static String maskUrl(String raw) {
+    final Uri? uri = Uri.tryParse(raw);
+    if (uri == null) return raw.length > 80 ? '${raw.substring(0, 80)}…' : raw;
+    final StringBuffer out = StringBuffer(
+      '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}${uri.path}',
+    );
+    if (uri.queryParameters.isNotEmpty) {
+      final List<String> parts = <String>[];
+      uri.queryParameters.forEach((String k, String v) {
+        if (_sensitiveKey(k) || v.length > 32) {
+          parts.add('$k=***(${v.length})');
+        } else {
+          parts.add('$k=$v');
+        }
+      });
+      out.write('?${parts.join('&')}');
+    }
+    return out.toString();
+  }
+
+  void _recordNav(String? url) {
+    if (!_isEcard || url == null || url.isEmpty) return;
+    final String masked = maskUrl(url);
+    if (_navTrail.isEmpty || _navTrail.last != masked) {
+      _navTrail.add(masked);
+      if (_navTrail.length > 60) _navTrail.removeAt(0);
+    }
+  }
+
+  /// 注入 JS 钩子：记录 fetch/XHR 的方法与 URL（Dart 侧打码）。
+  static const String _probeHookJs = r'''
+(function(){
+  if (window.__pxuProbeInstalled) return;
+  window.__pxuProbeInstalled = true;
+  window.__pxuProbeReqs = window.__pxuProbeReqs || [];
+  function rec(m,u){ try{ window.__pxuProbeReqs.push({method:m,url:String(u)}); if(window.__pxuProbeReqs.length>200) window.__pxuProbeReqs.shift(); }catch(e){} }
+  var of = window.fetch;
+  if (of) { window.fetch = function(input, init){ try{ rec((init&&init.method)||(input&&input.method)||'GET', (input&&input.url)||input); }catch(e){} return of.apply(this, arguments); }; }
+  var oo = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function(m,u){ try{ rec(m,u); }catch(e){} return oo.apply(this, arguments); };
+})();
+''';
+
+  Future<void> _runProbe() async {
+    final InAppWebViewController? controller = _controller;
+    if (controller == null) return;
+    await controller.evaluateJavascript(source: _probeHookJs);
+    final Object? result = await controller.evaluateJavascript(
+      source: r'''
+(function(){
+  function dumpStorage(store){
+    var out = {};
+    try {
+      for (var i=0;i<store.length;i++){
+        var k = store.key(i); var v = store.getItem(k) || '';
+        out[k] = v.length > 400 ? v.substring(0,400) + '…(' + v.length + ')' : v;
+      }
+    } catch(e) { out['__error'] = String(e); }
+    return out;
+  }
+  var links = [];
+  try {
+    document.querySelectorAll('a[href]').forEach(function(a){ links.push(a.href); });
+  } catch(e) {}
+  var resources = [];
+  try {
+    performance.getEntriesByType('resource').forEach(function(r){
+      resources.push(r.initiatorType + ' ' + r.name);
+    });
+  } catch(e) {}
+  return JSON.stringify({
+    title: document.title,
+    url: location.href,
+    localStorage: dumpStorage(localStorage),
+    sessionStorage: dumpStorage(sessionStorage),
+    cookieKeys: document.cookie ? document.cookie.split(';').map(function(c){ return c.split('=')[0].trim(); }) : [],
+    links: links.slice(0,60),
+    requests: (window.__pxuProbeReqs || []).slice(-120),
+    resources: resources.slice(-120)
+  });
+})()
+''',
+    );
+    final StringBuffer report = StringBuffer()
+      ..writeln('【一卡通探测 · 完美校园水卡接口摸底】')
+      ..writeln('凭证类值已打码，可放心截图/复制反馈。')
+      ..writeln()
+      ..writeln('== 跳转轨迹 ==');
+    if (_navTrail.isEmpty) {
+      report.writeln('（无记录，刷新页面后再探测）');
+    } else {
+      for (int i = 0; i < _navTrail.length; i++) {
+        report.writeln('${i + 1}. ${_navTrail[i]}');
+      }
+    }
+    try {
+      final Map<String, dynamic> data =
+          jsonDecode(result.toString()) as Map<String, dynamic>;
+      report
+        ..writeln()
+        ..writeln('== 当前页面 ==')
+        ..writeln('标题: ${data['title']}')
+        ..writeln('URL: ${maskUrl(data['url']?.toString() ?? '')}');
+      void dumpStore(String label, Object? store) {
+        report
+          ..writeln()
+          ..writeln('== $label ==');
+        if (store is Map && store.isNotEmpty) {
+          store.forEach((Object? k, Object? v) {
+            final String key = k.toString();
+            final String value = v.toString();
+            if (_sensitiveKey(key) || value.length > 120) {
+              report.writeln('$key = ***(长${value.length})');
+              // JSON 值只列字段名，帮定位设备/账号字段。
+              try {
+                final Object? parsed = jsonDecode(value);
+                if (parsed is Map) {
+                  report.writeln('  字段: ${parsed.keys.join(', ')}');
+                  parsed.forEach((Object? fk, Object? fv) {
+                    final String fks = fk.toString();
+                    if (!_sensitiveKey(fks) &&
+                        fv.toString().length <= 40) {
+                      report.writeln('  $fks = $fv');
+                    }
+                  });
+                }
+              } catch (_) {}
+            } else {
+              report.writeln('$key = $value');
+            }
+          });
+        } else {
+          report.writeln('（空）');
+        }
+      }
+
+      dumpStore('localStorage', data['localStorage']);
+      dumpStore('sessionStorage', data['sessionStorage']);
+      report
+        ..writeln()
+        ..writeln('== Cookie 键名 ==')
+        ..writeln((data['cookieKeys'] as List<dynamic>? ?? <dynamic>[])
+            .join(', '));
+      final List<dynamic> requests =
+          data['requests'] as List<dynamic>? ?? <dynamic>[];
+      report
+        ..writeln()
+        ..writeln('== 接口请求（fetch/XHR 钩子，操作页面后再探测更全）==');
+      if (requests.isEmpty) {
+        report.writeln('（暂无，点一点用水消费/常用设备/消费记录后再探测）');
+      }
+      final Set<String> seenReq = <String>{};
+      for (final dynamic r in requests) {
+        if (r is Map) {
+          final String line =
+              '${r['method']} ${maskUrl(r['url']?.toString() ?? '')}';
+          if (seenReq.add(line)) report.writeln(line);
+        }
+      }
+      final List<dynamic> resources =
+          data['resources'] as List<dynamic>? ?? <dynamic>[];
+      report
+        ..writeln()
+        ..writeln('== 页面资源/接口线索 ==');
+      final Set<String> seenRes = <String>{};
+      for (final dynamic r in resources) {
+        final String raw = r.toString();
+        final int sp = raw.indexOf(' ');
+        final String line = sp > 0
+            ? '${raw.substring(0, sp)} ${maskUrl(raw.substring(sp + 1))}'
+            : maskUrl(raw);
+        if (seenRes.add(line)) report.writeln(line);
+      }
+      final List<dynamic> links = data['links'] as List<dynamic>? ?? <dynamic>[];
+      if (links.isNotEmpty) {
+        report
+          ..writeln()
+          ..writeln('== 页面链接 ==');
+        final Set<String> seenLink = <String>{};
+        for (final dynamic l in links) {
+          final String line = maskUrl(l.toString());
+          if (seenLink.add(line)) report.writeln(line);
+        }
+      }
+    } catch (e) {
+      report.writeln('\n页面数据读取失败: $e');
+    }
+    if (!mounted) return;
+    final String text = report.toString();
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text('一卡通探测结果'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              text,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+            ),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: text));
+              if (dialogContext.mounted) {
+                ScaffoldMessenger.of(dialogContext).showSnackBar(
+                  const SnackBar(content: Text('已复制探测结果')),
+                );
+              }
+            },
+            child: const Text('复制'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// 只展示 URL 的主机+路径，不展示 query（H5 拼参含登录态密文）。
   String get _displayUrl {
     final uri = Uri.tryParse(widget.url);
@@ -632,6 +879,12 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
+          if (_isEcard)
+            IconButton(
+              icon: const Icon(Icons.radar_outlined),
+              tooltip: '一卡通探测（抓包）',
+              onPressed: _runProbe,
+            ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: '刷新',
@@ -664,6 +917,15 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
                               ? null
                               : widget.headers,
                         )
+                      : null,
+                  initialUserScripts: _isEcard
+                      ? UnmodifiableListView<UserScript>(<UserScript>[
+                          UserScript(
+                            source: _probeHookJs,
+                            injectionTime:
+                                UserScriptInjectionTime.AT_DOCUMENT_START,
+                          ),
+                        ])
                       : null,
                   initialSettings: InAppWebViewSettings(
                     userAgent:
@@ -702,6 +964,7 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
                     }
                   },
                   onLoadStart: (_, url) {
+                    _recordNav(url?.toString());
                     if (mounted) {
                       setState(() {
                         _loading = true;
@@ -709,8 +972,17 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
                       });
                     }
                   },
-                  onLoadStop: (_, url) {
+                  onLoadStop: (controller, url) async {
+                    _recordNav(url?.toString());
+                    if (_isEcard) {
+                      await controller.evaluateJavascript(
+                        source: _probeHookJs,
+                      );
+                    }
                     if (mounted) setState(() => _loading = false);
+                  },
+                  onUpdateVisitedHistory: (_, url, _) {
+                    _recordNav(url?.toString());
                   },
                   onReceivedError: (_, request, error) {
                     if (mounted && request.isForMainFrame == true) {
