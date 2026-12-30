@@ -266,9 +266,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
   }
 
   bool get _sessionDead =>
-      _todoState.dead ||
-      _appState.dead ||
-      _moduleState.dead;
+      _todoState.dead || _appState.dead || _moduleState.dead;
 
   @override
   Widget build(BuildContext context) {
@@ -305,7 +303,11 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
                 : _session == null
                 ? ListView(
                     padding: const EdgeInsets.all(16),
-                    children: [_buildLoginCard(theme)],
+                    children: [
+                      _buildGuideCard(theme),
+                      const SizedBox(height: 16),
+                      _buildLoginCard(theme),
+                    ],
                   )
                 : RefreshIndicator(
                     onRefresh: () => _loadHome(_session!),

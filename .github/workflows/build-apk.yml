@@ -36,7 +36,12 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings || true
 
       - name: Build release APK (arm64)
-        run: flutter build apk --release --target-platform android-arm64
+        run: |
+          set -o pipefail
+          flutter build apk --release --target-platform android-arm64 2>&1 | tee build.log || {
+            echo "::error::$(grep -iE 'error|failed|exception' build.log | head -20 | tr '\n' ' ' | cut -c1-900)"
+            exit 1
+          }
 
       - name: Rename APK
         run: |
