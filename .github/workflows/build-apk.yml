@@ -35,6 +35,26 @@ jobs:
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings || true
 
+      - name: Restore release signing (if secrets provided)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/keystore.jks
+            {
+              echo "storeFile=$GITHUB_WORKSPACE/android/keystore.jks"
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > android/key.properties
+            echo "release signing restored"
+          else
+            echo "no signing secrets, falling back to debug signing"
+          fi
+
       - name: Build release APK (arm64)
         run: |
           set -o pipefail
@@ -65,5 +85,5 @@ jobs:
             萍苑通（萍乡学院校园服务应用）Android 安装包，arm64。
 
             - 课表 / 成绩查询（萍乡学院教务系统）
-            - 当前为 debug 签名，安装时系统可能提示风险，选继续安装即可
+            - 正式签名。自本版起包名改为 xiaoxin.pingyuantong，旧版需卸载后重新安装，本地数据需重新配置
           files: pingyuantong-*.apk

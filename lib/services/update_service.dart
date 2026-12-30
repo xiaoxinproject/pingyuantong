@@ -366,7 +366,7 @@ class UpdateService {
   ];
 
   // 平台通道，用于调用原生方法
-  static const MethodChannel _channel = MethodChannel('uno.skkk.icarus/update');
+  static const MethodChannel _channel = MethodChannel('xiaoxin.pingyuantong/update');
 
   // 单例
   static UpdateService? _instance;

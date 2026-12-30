@@ -18,7 +18,7 @@ if (keystorePropertiesFile.exists()) {
 
 
 android {
-    namespace = "uno.skkk.icarus"
+    namespace = "xiaoxin.pingyuantong"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -58,7 +58,7 @@ buildTypes {
     }
 
     defaultConfig {
-        applicationId = "uno.skkk.icarus"
+        applicationId = "xiaoxin.pingyuantong"
         minSdk = 26  // Android 8.0 (Oreo)
         targetSdk = 36  // Android 16
         versionCode = flutter.versionCode

@@ -71,8 +71,8 @@
             android:label="@string/widget_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="uno.skkk.icarus.WIDGET_REFRESH" />
-                <action android:name="uno.skkk.icarus.ACTION_REFRESH_COURSES" />
+                <action android:name="xiaoxin.pingyuantong.WIDGET_REFRESH" />
+                <action android:name="xiaoxin.pingyuantong.ACTION_REFRESH_COURSES" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -86,8 +86,8 @@
             android:label="@string/works_widget_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="uno.skkk.icarus.WORKS_WIDGET_REFRESH" />
-                <action android:name="uno.skkk.icarus.ACTION_REFRESH_WORKS" />
+                <action android:name="xiaoxin.pingyuantong.WORKS_WIDGET_REFRESH" />
+                <action android:name="xiaoxin.pingyuantong.ACTION_REFRESH_WORKS" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

@@ -1,4 +1,4 @@
-package uno.skkk.icarus
+package xiaoxin.pingyuantong
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -38,8 +38,8 @@ class DownloadService : Service() {
         private const val CHANNEL_ID = "download_service_channel"
         private const val NOTIFICATION_ID = 9527
         
-        const val ACTION_START_DOWNLOAD = "uno.skkk.icarus.START_DOWNLOAD"
-        const val ACTION_CANCEL_DOWNLOAD = "uno.skkk.icarus.CANCEL_DOWNLOAD"
+        const val ACTION_START_DOWNLOAD = "xiaoxin.pingyuantong.START_DOWNLOAD"
+        const val ACTION_CANCEL_DOWNLOAD = "xiaoxin.pingyuantong.CANCEL_DOWNLOAD"
         
         const val EXTRA_URL = "download_url"
         const val EXTRA_FILE_PATH = "file_path"
@@ -47,9 +47,9 @@ class DownloadService : Service() {
         const val EXTRA_FILE_SIZE = "file_size"
         
         // 下载状态广播
-        const val BROADCAST_DOWNLOAD_PROGRESS = "uno.skkk.icarus.DOWNLOAD_PROGRESS"
-        const val BROADCAST_DOWNLOAD_COMPLETE = "uno.skkk.icarus.DOWNLOAD_COMPLETE"
-        const val BROADCAST_DOWNLOAD_ERROR = "uno.skkk.icarus.DOWNLOAD_ERROR"
+        const val BROADCAST_DOWNLOAD_PROGRESS = "xiaoxin.pingyuantong.DOWNLOAD_PROGRESS"
+        const val BROADCAST_DOWNLOAD_COMPLETE = "xiaoxin.pingyuantong.DOWNLOAD_COMPLETE"
+        const val BROADCAST_DOWNLOAD_ERROR = "xiaoxin.pingyuantong.DOWNLOAD_ERROR"
         
         const val EXTRA_PROGRESS = "progress"
         const val EXTRA_TOTAL = "total"

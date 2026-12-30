@@ -1,4 +1,4 @@
-package uno.skkk.icarus
+package xiaoxin.pingyuantong
 
 import android.Manifest
 import android.app.Notification
@@ -30,7 +30,7 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     companion object {
         private const val TAG = "MainActivity"
-        private const val CHANNEL = "uno.skkk.icarus/update"
+        private const val CHANNEL = "xiaoxin.pingyuantong/update"
         private const val STORAGE_PERMISSION_CODE = 100
         private const val NOTIFICATION_PERMISSION_CODE = 101
         private const val DOWNLOAD_FOLDER_NAME = "Icarus"
@@ -41,7 +41,7 @@ class MainActivity : FlutterActivity() {
         private const val DOWNLOAD_NOTIFICATION_ID = 1001
         
         // 通知取消广播
-        private const val ACTION_NOTIFICATION_DISMISSED = "uno.skkk.icarus.NOTIFICATION_DISMISSED"
+        private const val ACTION_NOTIFICATION_DISMISSED = "xiaoxin.pingyuantong.NOTIFICATION_DISMISSED"
     }
 
     private var notificationManager: NotificationManager? = null

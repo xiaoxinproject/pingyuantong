@@ -13,7 +13,7 @@ import 'auth_storage.dart';
 /// 小组件服务
 class WidgetService {
   // 小组件相关常量
-  static const String appGroupId = 'group.uno.skkk.icarus';
+  static const String appGroupId = 'group.xiaoxin.pingyuantong';
 
   // 今日课程小组件
   static const String androidWidgetName = 'TodayCoursesWidgetProvider';

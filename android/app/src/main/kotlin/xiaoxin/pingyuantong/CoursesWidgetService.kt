@@ -1,4 +1,4 @@
-package uno.skkk.icarus
+package xiaoxin.pingyuantong
 
 import android.appwidget.AppWidgetManager
 import android.content.Context
