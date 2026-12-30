@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/models.dart';
 import '../services/services.dart';
 import 'account_manage_screen.dart';
+import 'library_seat_screen.dart';
 import 'schedule_screen.dart' show CourseColors;
 import 'update_dialog.dart';
 import 'xxt_work_screen.dart';
@@ -842,6 +843,10 @@ class _HomeScreenState extends State<HomeScreen>
 
                           // 天气卡片
                           _buildWeatherCard(theme, colorScheme),
+                          const SizedBox(height: 14),
+
+                          // 图书馆选座卡片
+                          const LibraryHomeCard(),
                           const SizedBox(height: 14),
 
                           // 今日课程标题

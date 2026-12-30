@@ -787,4 +787,58 @@ class NotificationService {
   Future<List<PendingNotificationRequest>> getPendingNotifications() async {
     return await _notifications.pendingNotificationRequests();
   }
+
+  /// 图书馆登录过期提醒通知 ID
+  static const int libraryCookieExpiryNotificationId = 880001;
+
+  /// 安排图书馆（我去图书馆）登录过期前 10 分钟提醒。
+  /// expiresAt 为空或已过期时取消已有提醒。
+  Future<void> scheduleLibraryCookieExpiryReminder(
+    DateTime? expiresAt,
+  ) async {
+    if (!_isInitialized) await initialize();
+    await _notifications.cancel(libraryCookieExpiryNotificationId);
+    if (expiresAt == null) return;
+    final DateTime remindAt = expiresAt.subtract(
+      const Duration(minutes: 10),
+    );
+    if (!remindAt.isAfter(DateTime.now())) return;
+    _initializeTimezone();
+    const AndroidNotificationDetails androidDetails =
+        AndroidNotificationDetails(
+          'library_reminder',
+          '图书馆提醒',
+          channelDescription: '图书馆选座登录过期提醒',
+          importance: Importance.high,
+          priority: Priority.high,
+          playSound: true,
+          enableVibration: true,
+          icon: '@mipmap/ic_launcher',
+        );
+    const DarwinNotificationDetails darwinDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+    const NotificationDetails details = NotificationDetails(
+      android: androidDetails,
+      iOS: darwinDetails,
+    );
+    await _notifications.zonedSchedule(
+      libraryCookieExpiryNotificationId,
+      '图书馆登录即将过期',
+      '「我去图书馆」登录将在 10 分钟后过期，需要时请到设置页重新扫码登录',
+      tz.TZDateTime.from(remindAt, tz.local),
+      details,
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      payload: 'library_cookie_expiry',
+      uiLocalNotificationDateInterpretation:
+          UILocalNotificationDateInterpretation.absoluteTime,
+    );
+  }
+
+  /// 取消图书馆登录过期提醒。
+  Future<void> cancelLibraryCookieExpiryReminder() async {
+    await _notifications.cancel(libraryCookieExpiryNotificationId);
+  }
 }

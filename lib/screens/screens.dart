@@ -13,3 +13,4 @@ export 'xxt_work_screen.dart';
 export 'study_screen.dart';
 export 'xxt_sign_screen.dart';
 export 'ydxy_login_screen.dart';
+export 'library_seat_screen.dart';

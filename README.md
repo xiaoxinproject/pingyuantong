@@ -24,6 +24,7 @@ Material 3 Expressive 设计 · Android
 - **多账号管理**：教务、学习通、I萍院 三个账号并行登录、独立会话，互不干扰
 - **学习通**：作业与签到相关功能（沿用原项目）
 - **快递取件码**：个人页入口，WebView 加载拼多多官方取件页查看取件码（基于开源项目 [handycode](https://github.com/xianhe51920/handycode) 原理，MIT）
+- **图书馆选座**：首页天气下方入口，「我去图书馆」场馆列表/座位图/手动预约与取消，微信扫码授权登录、凭证只存本机（协议参考开源项目 [IGoLibrary](https://github.com/EJianZQ/IGoLibrary)，MIT；仅供学习研究，请遵守图书馆规则）
 - **天气**：默认萍乡市安源区（Open-Meteo 数据源）
 - **个性化**：Material You 动态取色、主题设置、桌面小组件
 
