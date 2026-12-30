@@ -502,7 +502,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             colorScheme,
             Icons.school_outlined,
             'I萍院',
-            '移动校园登录验证',
+            '移动校园',
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (context) => const YdxyLoginScreen()),

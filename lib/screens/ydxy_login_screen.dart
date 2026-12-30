@@ -1,11 +1,17 @@
-/// I萍院（移动校园）登录验证页面。
+/// I萍院（移动校园）页面。
 ///
-/// 输入学号与 I萍院 密码直连学校移动校园服务器登录，成功后展示
-/// 服务器返回的姓名/班级/院系等信息。密码只用于本次登录请求，
-/// 不保存；会话只存本机，退出即清除。
+/// 未登录时输入学号与 I萍院 密码直连学校移动校园服务器登录；
+/// 登录后展示统一待办、应用中心（allList）、首页模块与图书馆
+/// 借阅数。接口返回结构未完全摸清，解析采用灵活提取，并保留
+/// 「原始数据」查看入口供真机反馈排查。密码只用于本次登录
+/// 请求，不保存；会话只存本机，退出即清除。
 library;
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../services/ydxy_service.dart';
 
@@ -14,6 +20,14 @@ class YdxyLoginScreen extends StatefulWidget {
 
   @override
   State<YdxyLoginScreen> createState() => _YdxyLoginScreenState();
+}
+
+class _SectionState {
+  bool loading = false;
+  String? error;
+  bool sessionDead = false;
+  String rawText = '';
+  String summary = '';
 }
 
 class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
@@ -27,6 +41,14 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
   bool _obscurePassword = true;
   String? _error;
 
+  final _todoState = _SectionState();
+  final _appState = _SectionState();
+  final _moduleState = _SectionState();
+  List<YdxyTodoEntry> _todos = const [];
+  List<YdxyAppEntry> _apps = const [];
+  List<YdxyAppEntry> _modules = const [];
+  int? _libraryNum;
+
   @override
   void initState() {
     super.initState();
@@ -39,6 +61,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
           _userIdController.text = session.userId;
         }
       });
+      if (session != null) _loadHome(session);
     });
   }
 
@@ -72,6 +95,10 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
           _error = code.isEmpty ? message : '[$code] $message';
       }
     });
+    final session = _session;
+    if (session != null && result is YdxyLoginSuccess) {
+      _loadHome(session);
+    }
   }
 
   Future<void> _logout() async {
@@ -80,14 +107,118 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     setState(() {
       _session = null;
       _error = null;
+      _todos = const [];
+      _apps = const [];
+      _modules = const [];
+      _libraryNum = null;
     });
   }
+
+  Future<void> _loadHome(YdxySession session) async {
+    await Future.wait([
+      _loadTodos(session),
+      _loadApps(session),
+      _loadModules(session),
+      _loadLibraryNum(session),
+    ]);
+  }
+
+  Future<void> _loadTodos(YdxySession session) async {
+    setState(() {
+      _todoState.loading = true;
+      _todoState.error = null;
+    });
+    final result = await _service.fetchTodos(session);
+    if (!mounted) return;
+    setState(() {
+      _todoState.loading = false;
+      _todoState.rawText = result.rawText;
+      _todoState.sessionDead = result.sessionDead;
+      _todoState.summary = YdxyService.summarizeStructure(result.data);
+      if (result.ok) {
+        _todos = YdxyService.parseTodoEntries(result.data);
+      } else {
+        _todoState.error = result.errorText;
+      }
+    });
+  }
+
+  Future<void> _loadApps(YdxySession session) async {
+    setState(() {
+      _appState.loading = true;
+      _appState.error = null;
+    });
+    final result = await _service.callEncrypted(session, '/api/app/allList');
+    if (!mounted) return;
+    setState(() {
+      _appState.loading = false;
+      _appState.rawText = result.rawText;
+      _appState.sessionDead = result.sessionDead;
+      _appState.summary = YdxyService.summarizeStructure(result.data);
+      if (result.ok) {
+        _apps = YdxyService.parseAppEntries(result.data);
+      } else {
+        _appState.error = result.errorText;
+      }
+    });
+  }
+
+  Future<void> _loadModules(YdxySession session) async {
+    setState(() {
+      _moduleState.loading = true;
+      _moduleState.error = null;
+    });
+    final result = await _service.callEncrypted(
+      session,
+      '/api/homepageModule/getList',
+      method: 'POST',
+      bodyJson: const {},
+    );
+    if (!mounted) return;
+    setState(() {
+      _moduleState.loading = false;
+      _moduleState.rawText = result.rawText;
+      _moduleState.sessionDead = result.sessionDead;
+      _moduleState.summary = YdxyService.summarizeStructure(result.data);
+      if (result.ok) {
+        _modules = YdxyService.parseAppEntries(result.data);
+      } else {
+        _moduleState.error = result.errorText;
+      }
+    });
+  }
+
+  Future<void> _loadLibraryNum(YdxySession session) async {
+    final result = await _service.callEncrypted(
+      session,
+      '/api/my/getLibraryNum',
+      method: 'POST',
+      bodyJson: const {},
+    );
+    if (!mounted || !result.ok) return;
+    setState(() => _libraryNum = YdxyService.extractNumber(result.data));
+  }
+
+  bool get _sessionDead =>
+      _todoState.sessionDead ||
+      _appState.sessionDead ||
+      _moduleState.sessionDead;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('I萍院')),
+      appBar: AppBar(
+        title: const Text('I萍院'),
+        actions: [
+          if (_session != null)
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: '刷新',
+              onPressed: () => _loadHome(_session!),
+            ),
+        ],
+      ),
       body: Column(
         children: [
           Container(
@@ -95,7 +226,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             color: theme.colorScheme.primaryContainer.withValues(alpha: 0.4),
             child: Text(
-              '移动校园登录验证：用 I萍院 账号直连学校服务器，'
+              '移动校园：用 I萍院 账号直连学校服务器，'
               '密码不保存，会话只存本机。',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
@@ -105,18 +236,320 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : ListView(
+                : _session == null
+                ? ListView(
                     padding: const EdgeInsets.all(16),
-                    children: [
-                      if (_session != null) ...[
+                    children: [_buildLoginCard(theme)],
+                  )
+                : RefreshIndicator(
+                    onRefresh: () => _loadHome(_session!),
+                    child: ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
                         _buildSessionCard(theme, _session!),
+                        if (_sessionDead) ...[
+                          const SizedBox(height: 16),
+                          _buildSessionDeadCard(theme),
+                        ],
                         const SizedBox(height: 16),
+                        _buildTodoSection(theme),
+                        if (_modules.isNotEmpty) ...[
+                          const SizedBox(height: 16),
+                          _buildAppSection(
+                            theme,
+                            title: '首页模块',
+                            entries: _modules,
+                            state: _moduleState,
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        _buildAppSection(
+                          theme,
+                          title: '应用中心',
+                          entries: _apps,
+                          state: _appState,
+                        ),
                       ],
-                      _buildLoginCard(theme),
-                    ],
+                    ),
                   ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _sectionCard(
+    ThemeData theme, {
+    required String title,
+    required _SectionState state,
+    required Widget child,
+  }) {
+    return Card(
+      elevation: 0,
+      color: theme.colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(title, style: theme.textTheme.titleMedium),
+                ),
+                if (state.loading)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                if (state.rawText.isNotEmpty)
+                  TextButton(
+                    onPressed: () => _openRaw(title, state),
+                    child: const Text('原始数据'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (state.error != null)
+              Text(
+                state.error!,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              )
+            else
+              child,
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openRaw(String title, _SectionState state) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => _RawDataScreen(
+          title: '$title · 原始数据',
+          summary: state.summary,
+          rawText: state.rawText,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSessionDeadCard(ThemeData theme) {
+    return Card(
+      elevation: 0,
+      color: theme.colorScheme.errorContainer.withValues(alpha: 0.5),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Icon(Icons.lock_clock_outlined, color: theme.colorScheme.error),
+            const SizedBox(width: 8),
+            const Expanded(child: Text('登录已失效，请重新登录')),
+            FilledButton(onPressed: _logout, child: const Text('重新登录')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTodoSection(ThemeData theme) {
+    return _sectionCard(
+      theme,
+      title: '统一待办',
+      state: _todoState,
+      child: _todos.isEmpty
+          ? Text(
+              _todoState.loading ? '加载中…' : '暂无待办',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            )
+          : Column(
+              children: [
+                for (final todo in _todos)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.task_alt_outlined),
+                    title: Text(todo.title),
+                    subtitle:
+                        [
+                          if (todo.source.isNotEmpty) todo.source,
+                          if (todo.time.isNotEmpty) todo.time,
+                        ].join(' · ').isEmpty
+                        ? null
+                        : Text(
+                            [
+                              if (todo.source.isNotEmpty) todo.source,
+                              if (todo.time.isNotEmpty) todo.time,
+                            ].join(' · '),
+                          ),
+                    onLongPress: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => _RawDataScreen(
+                          title: '待办 · 原始数据',
+                          summary: '',
+                          rawText: const JsonEncoder.withIndent(
+                            '  ',
+                          ).convert(todo.raw),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildAppSection(
+    ThemeData theme, {
+    required String title,
+    required List<YdxyAppEntry> entries,
+    required _SectionState state,
+  }) {
+    if (entries.isEmpty) {
+      return _sectionCard(
+        theme,
+        title: title,
+        state: state,
+        child: Text(
+          state.loading
+              ? '加载中…'
+              : '未能解析出应用条目。\n结构：${state.summary}\n'
+                    '点右上角「原始数据」截图反馈即可继续适配。',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+    final groups = <String, List<YdxyAppEntry>>{};
+    for (final entry in entries) {
+      groups.putIfAbsent(entry.group, () => []).add(entry);
+    }
+    return _sectionCard(
+      theme,
+      title: '$title（${entries.length}）',
+      state: state,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final group in groups.entries) ...[
+            if (group.key.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 8, bottom: 4),
+                child: Text(
+                  group.key,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 4,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 0.78,
+              ),
+              itemCount: group.value.length,
+              itemBuilder: (context, index) =>
+                  _buildAppTile(theme, group.value[index]),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAppTile(ThemeData theme, YdxyAppEntry entry) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => _openApp(entry),
+      onLongPress: () => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => _RawDataScreen(
+            title: '${entry.name} · 原始数据',
+            summary: '',
+            rawText: const JsonEncoder.withIndent('  ').convert(entry.raw),
+          ),
+        ),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (entry.icon.isNotEmpty)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.network(
+                entry.icon,
+                width: 44,
+                height: 44,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => _appFallbackIcon(theme, entry),
+              ),
+            )
+          else
+            _appFallbackIcon(theme, entry),
+          const SizedBox(height: 6),
+          Text(
+            entry.name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _appFallbackIcon(ThemeData theme, YdxyAppEntry entry) {
+    return Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        color: theme.colorScheme.primaryContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        entry.name.isEmpty ? '?' : entry.name.substring(0, 1),
+        style: theme.textTheme.titleMedium?.copyWith(
+          color: theme.colorScheme.onPrimaryContainer,
+        ),
+      ),
+    );
+  }
+
+  void _openApp(YdxyAppEntry entry) {
+    if (!entry.hasWebUrl) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            entry.url.isEmpty
+                ? '「${entry.name}」没有网页链接，可能是原生功能，暂无法打开'
+                : '「${entry.name}」链接不是网页地址：${entry.url}',
+          ),
+        ),
+      );
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => _YdxyWebScreen(title: entry.name, url: entry.url),
       ),
     );
   }
@@ -130,6 +563,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       ('专业', session.professionName),
       ('年级', session.grade),
       ('学校', session.schoolName),
+      if (_libraryNum != null) ('图书馆借阅', '$_libraryNum 本'),
     ].where((row) => row.$2.isNotEmpty).toList();
 
     return Card(
@@ -159,7 +593,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     SizedBox(
-                      width: 56,
+                      width: 80,
                       child: Text(
                         row.$1,
                         style: theme.textTheme.bodyMedium?.copyWith(
@@ -195,10 +629,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              _session == null ? '登录' : '重新登录',
-              style: theme.textTheme.titleMedium,
-            ),
+            Text('登录', style: theme.textTheme.titleMedium),
             const SizedBox(height: 16),
             TextField(
               controller: _userIdController,
@@ -249,10 +680,121 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
                       height: 20,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Text('登录验证'),
+                  : const Text('登录'),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 原始数据查看页：解密后的 JSON 原文，供真机反馈排查结构。
+class _RawDataScreen extends StatelessWidget {
+  final String title;
+  final String summary;
+  final String rawText;
+
+  const _RawDataScreen({
+    required this.title,
+    required this.summary,
+    required this.rawText,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(title),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.copy_outlined),
+            tooltip: '复制',
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: rawText));
+              if (context.mounted) {
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(const SnackBar(content: Text('已复制原始数据')));
+              }
+            },
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (summary.isNotEmpty) ...[
+            Text('结构摘要：$summary', style: theme.textTheme.bodyMedium),
+            const SizedBox(height: 12),
+          ],
+          SelectableText(
+            rawText.isEmpty ? '（空）' : rawText,
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 应用中心 H5 通用 WebView 页。
+class _YdxyWebScreen extends StatefulWidget {
+  final String title;
+  final String url;
+
+  const _YdxyWebScreen({required this.title, required this.url});
+
+  @override
+  State<_YdxyWebScreen> createState() => _YdxyWebScreenState();
+}
+
+class _YdxyWebScreenState extends State<_YdxyWebScreen> {
+  InAppWebViewController? _controller;
+  bool _loading = true;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: '刷新',
+            onPressed: () => _controller?.reload(),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_loading) const LinearProgressIndicator(minHeight: 2),
+          Expanded(
+            child: InAppWebView(
+              initialUrlRequest: URLRequest(url: WebUri(widget.url)),
+              initialSettings: InAppWebViewSettings(
+                javaScriptEnabled: true,
+                domStorageEnabled: true,
+                mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
+                useWideViewPort: true,
+                loadWithOverviewMode: true,
+              ),
+              onWebViewCreated: (controller) => _controller = controller,
+              onLoadStart: (_, _) {
+                if (mounted) setState(() => _loading = true);
+              },
+              onLoadStop: (_, _) {
+                if (mounted) setState(() => _loading = false);
+              },
+              onReceivedError: (_, request, _) {
+                if (mounted && request.isForMainFrame == true) {
+                  setState(() => _loading = false);
+                }
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

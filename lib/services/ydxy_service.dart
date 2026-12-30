@@ -87,8 +87,66 @@ class YdxyLoginFailure extends YdxyLoginResult {
   const YdxyLoginFailure(this.message, {this.code = ''});
 }
 
+/// 通用接口调用结果。data 为解密并 JSON 解析后的数据（结构未知，
+/// 由调用方灵活解析）；rawText 为解密后的原始文本，供排查结构。
+class YdxyApiResult {
+  final bool ok;
+  final String code;
+  final String msg;
+  final dynamic data;
+  final String rawText;
+
+  const YdxyApiResult({
+    required this.ok,
+    this.code = '',
+    this.msg = '',
+    this.data,
+    this.rawText = '',
+  });
+
+  /// 会话失效（密钥/onlyCode 失效或未授权），需要重新登录。
+  bool get sessionDead => code == '0006' || code == '401' || code == '403';
+
+  String get errorText => code.isEmpty ? msg : '[$code] $msg';
+}
+
+/// 应用中心条目（灵活解析 allList / 首页模块未知结构得到）。
+class YdxyAppEntry {
+  final String name;
+  final String url;
+  final String icon;
+  final String group;
+  final Map<String, dynamic> raw;
+
+  const YdxyAppEntry({
+    required this.name,
+    this.url = '',
+    this.icon = '',
+    this.group = '',
+    this.raw = const {},
+  });
+
+  bool get hasWebUrl => url.startsWith('http://') || url.startsWith('https://');
+}
+
+/// 统一待办条目（灵活解析）。
+class YdxyTodoEntry {
+  final String title;
+  final String time;
+  final String source;
+  final Map<String, dynamic> raw;
+
+  const YdxyTodoEntry({
+    required this.title,
+    this.time = '',
+    this.source = '',
+    this.raw = const {},
+  });
+}
+
 class YdxyService {
-  static const String _apiBase = 'http://ybg.pxc.jx.cn:8080/mobileapi_ydxy';
+  static const String _host = 'http://ybg.pxc.jx.cn:8080';
+  static const String _apiBase = '$_host/mobileapi_ydxy';
   static const String _schoolId = 'PXXY';
   static const String _clientVersion = '3.2.0';
   static const String _sessionKey = 'ydxy_session';
@@ -122,6 +180,386 @@ class YdxyService {
   Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_sessionKey);
+  }
+
+  // ---------------------------------------------------------- 通用调用
+
+  Map<String, String> _authHeaders(YdxySession session) {
+    final aesKey = base64Decode(session.aesKeyB64);
+    final head = {
+      'clientVersion': _clientVersion,
+      'sessionKey': session.sessionKey,
+      'userId': session.userId,
+      'userType': session.userType,
+      'xxdm': _schoolId,
+    };
+    return {
+      'Access-Token': _AesEcb.encryptText(jsonEncode(head), aesKey),
+      'userAuthType': 'YDXY',
+      'Unique-Code': session.onlyCode,
+      'AppType': 'ydxy',
+    };
+  }
+
+  /// 调用 mobileapi_ydxy 加密接口。path 形如 '/api/app/allList'。
+  /// POST 时请求体为 AES 加密 JSON；响应 data 字符串先试 AES 解密，
+  /// 解密失败按明文处理；data 已是对象/数组则直接使用。
+  Future<YdxyApiResult> callEncrypted(
+    YdxySession session,
+    String path, {
+    String method = 'GET',
+    Map<String, dynamic>? bodyJson,
+  }) async {
+    try {
+      final aesKey = base64Decode(session.aesKeyB64);
+      final response = await _dio.request<String>(
+        '$_apiBase$path',
+        data: method == 'GET'
+            ? null
+            : _AesEcb.encryptText(jsonEncode(bodyJson ?? const {}), aesKey),
+        options: Options(
+          method: method,
+          headers: {'User-Agent': 'okhttp/3.12.0', ..._authHeaders(session)},
+          contentType: method == 'GET' ? null : 'text/plain; charset=utf-8',
+        ),
+      );
+      return _parseEnvelope(response, aesKey: aesKey);
+    } on DioException catch (e) {
+      return YdxyApiResult(ok: false, msg: '网络错误：${e.message ?? e.type.name}');
+    } catch (e) {
+      return YdxyApiResult(ok: false, msg: '请求异常：$e');
+    }
+  }
+
+  /// 统一待办（ly-pd-mb，明文 JSON，头同加密接口）。
+  Future<YdxyApiResult> fetchTodos(YdxySession session) async {
+    try {
+      final response = await _dio.request<String>(
+        '$_host/ly-pd-mb/todo/api/todo/client/list',
+        data: jsonEncode({
+          'sourceCode': '',
+          'todoType': '6',
+          'pageSize': '20',
+          'page': '1',
+          'keyWord': '',
+        }),
+        options: Options(
+          method: 'POST',
+          headers: {'User-Agent': 'okhttp/3.12.0', ..._authHeaders(session)},
+          contentType: 'application/json',
+        ),
+      );
+      return _parseEnvelope(response, aesKey: base64Decode(session.aesKeyB64));
+    } on DioException catch (e) {
+      return YdxyApiResult(ok: false, msg: '网络错误：${e.message ?? e.type.name}');
+    } catch (e) {
+      return YdxyApiResult(ok: false, msg: '请求异常：$e');
+    }
+  }
+
+  YdxyApiResult _parseEnvelope(
+    Response<String> response, {
+    required Uint8List aesKey,
+  }) {
+    final text = response.data ?? '';
+    Map<String, dynamic> envelope;
+    try {
+      envelope = Map<String, dynamic>.from(jsonDecode(text) as Map);
+    } catch (_) {
+      return YdxyApiResult(
+        ok: false,
+        code: '${response.statusCode ?? ''}',
+        msg: '服务器响应异常（HTTP ${response.statusCode}）',
+        rawText: text,
+      );
+    }
+    final code = envelope['code']?.toString() ?? '';
+    final msg = envelope['msg']?.toString() ?? '';
+    final rawData = envelope['data'];
+    dynamic data = rawData;
+    var rawText = '';
+    if (rawData is String && rawData.isNotEmpty) {
+      rawText = rawData;
+      try {
+        final plain = _AesEcb.decryptText(rawData, aesKey);
+        rawText = plain;
+        try {
+          data = jsonDecode(plain);
+        } catch (_) {
+          data = plain;
+        }
+      } catch (_) {
+        try {
+          data = jsonDecode(rawData);
+        } catch (_) {
+          data = rawData;
+        }
+      }
+    } else if (rawData != null) {
+      rawText = const JsonEncoder.withIndent('  ').convert(rawData);
+    }
+    // 待办接口 total 在信封层，合并进 data 便于展示
+    if (data is List && envelope.containsKey('total')) {
+      data = {'list': data, 'total': envelope['total']};
+    }
+    return YdxyApiResult(
+      ok: code == '0',
+      code: code,
+      msg: msg,
+      data: data,
+      rawText: rawText,
+    );
+  }
+
+  // ---------------------------------------------------------- 灵活解析
+
+  static String _pickString(Map<dynamic, dynamic> map, List<String> keys) {
+    for (final key in keys) {
+      final value = map[key]?.toString().trim() ?? '';
+      if (value.isNotEmpty && value != 'null') return value;
+    }
+    return '';
+  }
+
+  static String _absoluteUrl(String url) {
+    if (url.startsWith('//')) return 'http:$url';
+    if (url.startsWith('/')) return '$_host$url';
+    return url;
+  }
+
+  /// 从未知结构递归提取应用条目：带 children 类列表的节点视为分组，
+  /// 带名称且带链接/图标的节点视为应用。
+  static List<YdxyAppEntry> parseAppEntries(dynamic data) {
+    final entries = <YdxyAppEntry>[];
+    final seen = <String>{};
+    const nameKeys = [
+      'appName',
+      'name',
+      'title',
+      'appTitle',
+      'menuName',
+      'serviceName',
+      'label',
+      'text',
+      'cnName',
+      'moduleName',
+    ];
+    const urlKeys = [
+      'url',
+      'link',
+      'appUrl',
+      'h5Url',
+      'href',
+      'appLink',
+      'openUrl',
+      'targetUrl',
+      'webUrl',
+      'path',
+      'route',
+      'address',
+    ];
+    const iconKeys = [
+      'icon',
+      'logo',
+      'iconUrl',
+      'image',
+      'img',
+      'pic',
+      'iconPath',
+      'appIcon',
+    ];
+    const groupKeys = [
+      'groupName',
+      'group',
+      'categoryName',
+      'category',
+      'typeName',
+      'classify',
+      'parentName',
+    ];
+    const childKeys = [
+      'children',
+      'apps',
+      'appList',
+      'list',
+      'items',
+      'menus',
+      'services',
+      'subList',
+      'childList',
+      'data',
+      'modules',
+      'rows',
+    ];
+
+    void walk(dynamic node, String group, int depth) {
+      if (depth > 8 || node == null) return;
+      if (node is List) {
+        for (final item in node) {
+          walk(item, group, depth + 1);
+        }
+        return;
+      }
+      if (node is! Map) return;
+      final name = _pickString(node, nameKeys);
+      final childLists = <List<dynamic>>[
+        for (final key in childKeys)
+          if (node[key] is List && (node[key] as List).isNotEmpty)
+            node[key] as List<dynamic>,
+      ];
+      if (childLists.isNotEmpty) {
+        final childGroup = name.isNotEmpty ? name : group;
+        for (final list in childLists) {
+          walk(list, childGroup, depth + 1);
+        }
+        // 分组节点本身若也带链接，继续走条目判定
+        if (_pickString(node, urlKeys).isEmpty) return;
+      }
+      if (name.isEmpty) {
+        for (final value in node.values) {
+          if (value is Map || value is List) walk(value, group, depth + 1);
+        }
+        return;
+      }
+      var url = '';
+      for (final key in urlKeys) {
+        final candidate = node[key]?.toString().trim() ?? '';
+        if (candidate.startsWith('http')) {
+          url = candidate;
+          break;
+        }
+        if (url.isEmpty && candidate.isNotEmpty && candidate != 'null') {
+          url = candidate;
+        }
+      }
+      final icon = _absoluteUrl(_pickString(node, iconKeys));
+      if (url.isEmpty && icon.isEmpty && childLists.isEmpty) {
+        // 只有名字、没链接没图标，多半是中间节点，继续往下找
+        for (final value in node.values) {
+          if (value is Map || value is List) walk(value, group, depth + 1);
+        }
+        return;
+      }
+      final entryGroup = _pickString(node, groupKeys);
+      final entry = YdxyAppEntry(
+        name: name,
+        url: _absoluteUrl(url),
+        icon: icon.startsWith('http') ? icon : '',
+        group: entryGroup.isNotEmpty ? entryGroup : group,
+        raw: Map<String, dynamic>.from(
+          node.map((k, v) => MapEntry(k.toString(), v)),
+        ),
+      );
+      final dedupeKey = '${entry.name}|${entry.url}';
+      if (seen.add(dedupeKey)) entries.add(entry);
+    }
+
+    walk(data, '', 0);
+    return entries;
+  }
+
+  /// 从未知结构提取待办条目。
+  static List<YdxyTodoEntry> parseTodoEntries(dynamic data) {
+    dynamic list = data;
+    if (data is Map) {
+      for (final key in ['list', 'data', 'rows', 'items', 'records']) {
+        if (data[key] is List) {
+          list = data[key];
+          break;
+        }
+      }
+    }
+    if (list is! List) return const [];
+    return [
+      for (final item in list)
+        if (item is Map)
+          YdxyTodoEntry(
+            title: _pickString(item, [
+              'title',
+              'todoTitle',
+              'name',
+              'subject',
+              'taskName',
+              'content',
+              'summary',
+              'todoName',
+            ]),
+            time: _pickString(item, [
+              'createTime',
+              'createDate',
+              'sendTime',
+              'time',
+              'date',
+              'endTime',
+              'deadline',
+              'updateTime',
+            ]),
+            source: _pickString(item, [
+              'sourceName',
+              'source',
+              'appName',
+              'moduleName',
+              'systemName',
+              'typeName',
+              'originName',
+            ]),
+            raw: Map<String, dynamic>.from(
+              item.map((k, v) => MapEntry(k.toString(), v)),
+            ),
+          ),
+    ].where((entry) => entry.title.isNotEmpty).toList();
+  }
+
+  /// 从未知结构提取一个数字（如图书馆借阅数）。
+  static int? extractNumber(dynamic data) {
+    if (data is num) return data.toInt();
+    if (data is String) return int.tryParse(data.trim());
+    if (data is Map) {
+      for (final key in [
+        'libraryNum',
+        'borrowNum',
+        'num',
+        'count',
+        'total',
+        'value',
+      ]) {
+        final found = extractNumber(data[key]);
+        if (found != null) return found;
+      }
+      for (final value in data.values) {
+        final found = extractNumber(value);
+        if (found != null) return found;
+      }
+    }
+    if (data is List) {
+      for (final value in data) {
+        final found = extractNumber(value);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  /// 解密后 JSON 的结构摘要，解析不到条目时展示方便排查。
+  static String summarizeStructure(dynamic data) {
+    String describe(dynamic node, int depth) {
+      if (node == null) return 'null';
+      if (node is List) {
+        if (node.isEmpty) return '空数组';
+        return '数组(${node.length})，首项：${describe(node.first, depth + 1)}';
+      }
+      if (node is Map) {
+        final keys = node.keys.map((k) => k.toString()).toList();
+        final shown = keys.take(20).join(', ');
+        return '对象{${keys.length}个键：$shown${keys.length > 20 ? '…' : ''}}';
+      }
+      if (node is String) {
+        return '字符串(${node.length}字)${node.length > 40 ? '：${node.substring(0, 40)}…' : '：$node'}';
+      }
+      return node.toString();
+    }
+
+    return describe(data, 0);
   }
 
   Future<String> _deviceId(SharedPreferences prefs) async {
