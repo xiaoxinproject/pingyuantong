@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../models/account.dart';
 import '../services/account_manager.dart';
 import '../services/auth_storage.dart';
+import '../services/ydxy_service.dart';
 import 'xxt_sign_accounts_screen.dart';
 
 /// 账号管理页面
@@ -142,7 +143,7 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      '支持添加多个教务系统账号，可选配置学习通账号。切换账号后需要重新加载。',
+                      '支持添加多个教务系统账号，可选配置学习通、I萍院账号。切换账号后需要重新加载。',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colorScheme.onPrimaryContainer,
                       ),
@@ -341,6 +342,21 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
                         ),
                       ),
                       PopupMenuItem(
+                        value: 'ydxy',
+                        child: Row(
+                          children: [
+                            Icon(
+                              account.hasYdxy
+                                  ? Icons.edit_outlined
+                                  : Icons.add_circle_outline,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 12),
+                            Text(account.hasYdxy ? '编辑 I萍院' : '配置 I萍院'),
+                          ],
+                        ),
+                      ),
+                      PopupMenuItem(
                         value: 'edit',
                         child: const Row(
                           children: [
@@ -403,6 +419,40 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
                   ),
                 ),
               ],
+              // I萍院状态
+              if (account.hasYdxy) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colorScheme.secondaryContainer.withValues(
+                      alpha: 0.5,
+                    ),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.apartment_outlined,
+                        size: 16,
+                        color: colorScheme.secondary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'I萍院: ${account.ydxy!.username}'
+                        '${account.ydxy!.displayName?.isNotEmpty == true ? ' · ${account.ydxy!.displayName}' : ''}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSecondaryContainer,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -414,6 +464,9 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
     switch (action) {
       case 'xuexitong':
         _showXuexitongDialog(account);
+        break;
+      case 'ydxy':
+        _showYdxyDialog(account);
         break;
       case 'edit':
         _showEditAccountDialog(account);
@@ -572,6 +625,33 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(xuexitong != null ? '学习通配置已保存' : '学习通配置已清除'),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+        },
+      ),
+    );
+  }
+
+  void _showYdxyDialog(Account account) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => _YdxyFormSheet(
+        ydxy: account.ydxy,
+        defaultUsername: account.username,
+        onSave: (ydxy) async {
+          await _accountManager.updateYdxy(account.id, ydxy);
+          if (ydxy == null) {
+            // 清除配置时一并退出 I萍院 会话
+            await YdxyService().logout();
+          }
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(ydxy != null ? 'I萍院账号已保存并登录' : 'I萍院配置已清除'),
                 behavior: SnackBarBehavior.floating,
               ),
             );
@@ -1175,6 +1255,261 @@ class _XuexitongFormSheetState extends State<_XuexitongFormSheet> {
       if (mounted) {
         Navigator.pop(context);
       }
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+}
+
+/// I萍院配置弹窗：保存前先登录验证，成功才保存账号并建立会话。
+class _YdxyFormSheet extends StatefulWidget {
+  final YdxyAccount? ydxy;
+  final String defaultUsername;
+  final Future<void> Function(YdxyAccount? ydxy) onSave;
+
+  const _YdxyFormSheet({
+    this.ydxy,
+    this.defaultUsername = '',
+    required this.onSave,
+  });
+
+  @override
+  State<_YdxyFormSheet> createState() => _YdxyFormSheetState();
+}
+
+class _YdxyFormSheetState extends State<_YdxyFormSheet> {
+  late final TextEditingController _usernameController;
+  late final TextEditingController _passwordController;
+
+  bool _obscurePassword = true;
+  bool _isSaving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _usernameController = TextEditingController(
+      text: widget.ydxy?.username.isNotEmpty == true
+          ? widget.ydxy!.username
+          : widget.defaultUsername,
+    );
+    _passwordController = TextEditingController(text: widget.ydxy?.password);
+  }
+
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final bottomPadding = MediaQuery.of(context).viewInsets.bottom;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      padding: EdgeInsets.only(bottom: bottomPadding),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: colorScheme.outline.withValues(alpha: 0.4),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.apartment_rounded,
+                  color: colorScheme.secondary,
+                  size: 28,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'I萍院配置',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '配置 I萍院账号后可在个人页使用移动校园功能',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            TextField(
+              controller: _usernameController,
+              decoration: const InputDecoration(
+                labelText: 'I萍院学号',
+                hintText: '请输入学号',
+                prefixIcon: Icon(Icons.badge_outlined, size: 20),
+              ),
+              keyboardType: TextInputType.number,
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _passwordController,
+              decoration: InputDecoration(
+                labelText: 'I萍院密码',
+                hintText: '请输入 I萍院 密码',
+                prefixIcon: const Icon(Icons.lock_outline, size: 20),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscurePassword
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 20,
+                  ),
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                ),
+              ),
+              obscureText: _obscurePassword,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _isSaving ? null : _handleSave(),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _error!,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.error,
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Card(
+              elevation: 0,
+              color: colorScheme.surfaceContainerHighest,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.info_outline,
+                      size: 18,
+                      color: colorScheme.outline,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '保存时会先登录验证，成功才保存；账号密码与教务/学习通一致只存本机，用于自动登录',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+            Row(
+              children: [
+                if (widget.ydxy != null) ...[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _isSaving ? null : _handleClear,
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(56),
+                        foregroundColor: colorScheme.error,
+                        side: BorderSide(color: colorScheme.error),
+                      ),
+                      child: const Text('清除配置'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _isSaving ? null : _handleSave,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(56),
+                    ),
+                    child: _isSaving
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('验证并保存'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleSave() async {
+    final username = _usernameController.text.trim();
+    final password = _passwordController.text;
+    if (username.isEmpty || password.isEmpty) {
+      setState(() => _error = '请输入学号和密码');
+      return;
+    }
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      final result = await YdxyService().login(username, password);
+      if (!mounted) return;
+      switch (result) {
+        case YdxyLoginSuccess(:final session):
+          await widget.onSave(
+            YdxyAccount(
+              username: username,
+              password: password,
+              displayName: session.name.isEmpty ? null : session.name,
+            ),
+          );
+          if (mounted) Navigator.pop(context);
+        case YdxyLoginFailure(:final message, :final code):
+          setState(() => _error = code.isEmpty ? message : '[$code] $message');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+
+  Future<void> _handleClear() async {
+    setState(() => _isSaving = true);
+    try {
+      await widget.onSave(null);
+      if (mounted) Navigator.pop(context);
     } finally {
       if (mounted) {
         setState(() => _isSaving = false);

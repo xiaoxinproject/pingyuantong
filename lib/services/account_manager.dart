@@ -121,6 +121,7 @@ class AccountManager extends ChangeNotifier {
     String? displayName,
     String? schoolName,
     XuexitongAccount? xuexitong,
+    YdxyAccount? ydxy,
     bool setAsActive = true,
   }) async {
     // 确保已初始化
@@ -139,6 +140,7 @@ class AccountManager extends ChangeNotifier {
         displayName: displayName ?? existing.displayName,
         schoolName: schoolName ?? existing.schoolName,
         xuexitong: xuexitong,
+        ydxy: ydxy ?? existing.ydxy,
         lastLoginAt: DateTime.now(),
         isActive: setAsActive,
       );
@@ -162,6 +164,7 @@ class AccountManager extends ChangeNotifier {
       displayName: displayName,
       schoolName: schoolName,
       xuexitong: xuexitong,
+      ydxy: ydxy,
       createdAt: DateTime.now(),
       lastLoginAt: DateTime.now(),
       isActive: setAsActive,
@@ -248,6 +251,24 @@ class AccountManager extends ChangeNotifier {
     _accounts[index] = _accounts[index].copyWith(
       xuexitong: xuexitong,
       clearXuexitong: xuexitong == null,
+    );
+
+    if (_activeAccount?.id == accountId) {
+      _activeAccount = _accounts[index];
+    }
+
+    await _saveAccounts();
+    notifyListeners();
+  }
+
+  /// 更新账号的 I萍院配置
+  Future<void> updateYdxy(String accountId, YdxyAccount? ydxy) async {
+    final index = _accounts.indexWhere((a) => a.id == accountId);
+    if (index < 0) return;
+
+    _accounts[index] = _accounts[index].copyWith(
+      ydxy: ydxy,
+      clearYdxy: ydxy == null,
     );
 
     if (_activeAccount?.id == accountId) {

@@ -37,6 +37,52 @@ class XuexitongAccount {
   }
 }
 
+/// I萍院（移动校园）账号配置（可选，与学习通并行）
+class YdxyAccount {
+  /// I萍院学号
+  final String username;
+
+  /// I萍院密码（与教务/学习通一致，存本机用于自动登录）
+  final String password;
+
+  /// 登录后服务器返回的姓名
+  final String? displayName;
+
+  const YdxyAccount({
+    required this.username,
+    required this.password,
+    this.displayName,
+  });
+
+  factory YdxyAccount.fromJson(Map<String, dynamic> json) {
+    return YdxyAccount(
+      username: json['username'] as String? ?? '',
+      password: json['password'] as String? ?? '',
+      displayName: json['displayName'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'username': username,
+      'password': password,
+      'displayName': displayName,
+    };
+  }
+
+  YdxyAccount copyWith({
+    String? username,
+    String? password,
+    String? displayName,
+  }) {
+    return YdxyAccount(
+      username: username ?? this.username,
+      password: password ?? this.password,
+      displayName: displayName ?? this.displayName,
+    );
+  }
+}
+
 /// 用户账号
 class Account {
   /// 唯一标识符
@@ -60,6 +106,9 @@ class Account {
   /// 学习通账号（可选）
   final XuexitongAccount? xuexitong;
 
+  /// I萍院账号（可选）
+  final YdxyAccount? ydxy;
+
   /// 创建时间
   final DateTime createdAt;
 
@@ -77,6 +126,7 @@ class Account {
     this.displayName,
     this.schoolName,
     this.xuexitong,
+    this.ydxy,
     required this.createdAt,
     this.lastLoginAt,
     this.isActive = false,
@@ -97,6 +147,9 @@ class Account {
       xuexitong: json['xuexitong'] != null
           ? XuexitongAccount.fromJson(json['xuexitong'] as Map<String, dynamic>)
           : null,
+      ydxy: json['ydxy'] != null
+          ? YdxyAccount.fromJson(json['ydxy'] as Map<String, dynamic>)
+          : null,
       createdAt: DateTime.parse(json['createdAt'] as String),
       lastLoginAt: json['lastLoginAt'] != null
           ? DateTime.parse(json['lastLoginAt'] as String)
@@ -115,6 +168,7 @@ class Account {
       'displayName': displayName,
       'schoolName': schoolName,
       'xuexitong': xuexitong?.toJson(),
+      'ydxy': ydxy?.toJson(),
       'createdAt': createdAt.toIso8601String(),
       'lastLoginAt': lastLoginAt?.toIso8601String(),
       'isActive': isActive,
@@ -131,6 +185,8 @@ class Account {
     String? schoolName,
     XuexitongAccount? xuexitong,
     bool clearXuexitong = false,
+    YdxyAccount? ydxy,
+    bool clearYdxy = false,
     DateTime? createdAt,
     DateTime? lastLoginAt,
     bool? isActive,
@@ -143,6 +199,7 @@ class Account {
       displayName: displayName ?? this.displayName,
       schoolName: schoolName ?? this.schoolName,
       xuexitong: clearXuexitong ? null : (xuexitong ?? this.xuexitong),
+      ydxy: clearYdxy ? null : (ydxy ?? this.ydxy),
       createdAt: createdAt ?? this.createdAt,
       lastLoginAt: lastLoginAt ?? this.lastLoginAt,
       isActive: isActive ?? this.isActive,
@@ -154,6 +211,9 @@ class Account {
 
   /// 是否配置了学习通
   bool get hasXuexitong => xuexitong != null;
+
+  /// 是否配置了 I萍院
+  bool get hasYdxy => ydxy != null && ydxy!.username.isNotEmpty;
 
   @override
   String toString() {

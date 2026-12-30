@@ -13,6 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import '../models/account.dart';
+import '../services/account_manager.dart';
 import '../services/ydxy_service.dart';
 
 class YdxyLoginScreen extends StatefulWidget {
@@ -32,6 +34,8 @@ class _SectionState {
 
 class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
   final YdxyService _service = YdxyService();
+  final AccountManager _accountManager = AccountManager();
+  bool _autoReloginTried = false;
   final TextEditingController _userIdController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
 
@@ -52,17 +56,50 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
   @override
   void initState() {
     super.initState();
-    _service.loadSession().then((session) {
-      if (!mounted) return;
-      setState(() {
-        _session = session;
-        _loading = false;
-        if (session != null && session.userId.isNotEmpty) {
-          _userIdController.text = session.userId;
+    _init();
+  }
+
+  /// 与账号管理同步：当前账号配了 I萍院 就用其凭据自动登录；
+  /// 旧版单独登录的会话迁移为当前账号的 I萍院 配置。
+  Future<void> _init() async {
+    await _accountManager.init();
+    var session = await _service.loadSession();
+    final active = _accountManager.activeAccount;
+    var config = active?.ydxy;
+
+    if (session != null && config == null && active != null) {
+      config = YdxyAccount(
+        username: session.userId,
+        password: '',
+        displayName: session.name.isEmpty ? null : session.name,
+      );
+      await _accountManager.updateYdxy(active.id, config);
+    }
+
+    if (config != null &&
+        config.password.isNotEmpty &&
+        (session == null || session.userId != config.username)) {
+      final result = await _service.login(config.username, config.password);
+      if (result is YdxyLoginSuccess) {
+        session = result.session;
+      } else {
+        session = null;
+        if (result is YdxyLoginFailure && mounted) {
+          _error = result.code.isEmpty
+              ? '自动登录失败：${result.message}'
+              : '自动登录失败：[${result.code}] ${result.message}';
         }
-      });
-      if (session != null) _loadHome(session);
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _session = session;
+      _loading = false;
+      final username = session?.userId ?? config?.username ?? '';
+      if (username.isNotEmpty) _userIdController.text = username;
     });
+    if (session != null) _loadHome(session);
   }
 
   @override
@@ -97,12 +134,28 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     });
     final session = _session;
     if (session != null && result is YdxyLoginSuccess) {
+      // 同步到账号管理：当前账号的 I萍院 配置
+      final active = _accountManager.activeAccount;
+      if (active != null) {
+        await _accountManager.updateYdxy(
+          active.id,
+          YdxyAccount(
+            username: userId,
+            password: password,
+            displayName: session.name.isEmpty ? null : session.name,
+          ),
+        );
+      }
       _loadHome(session);
     }
   }
 
   Future<void> _logout() async {
     await _service.logout();
+    final active = _accountManager.activeAccount;
+    if (active != null && active.hasYdxy) {
+      await _accountManager.updateYdxy(active.id, null);
+    }
     if (!mounted) return;
     setState(() {
       _session = null;
@@ -121,6 +174,18 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       _loadModules(session),
       _loadLibraryNum(session),
     ]);
+    // 会话失效且账号管理里存了密码：自动重登一次再刷新
+    if (_sessionDead && !_autoReloginTried) {
+      _autoReloginTried = true;
+      final config = _accountManager.activeAccount?.ydxy;
+      if (config != null && config.password.isNotEmpty) {
+        final result = await _service.login(config.username, config.password);
+        if (result is YdxyLoginSuccess && mounted) {
+          setState(() => _session = result.session);
+          await _loadHome(result.session);
+        }
+      }
+    }
   }
 
   Future<void> _loadTodos(YdxySession session) async {
