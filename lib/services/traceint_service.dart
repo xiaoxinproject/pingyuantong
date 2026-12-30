@@ -47,7 +47,8 @@ class TraceIntException implements Exception {
   static String riskBlockedMessage(String raw) {
     final RegExpMatch? id = RegExp(r'【(\d+)】').firstMatch(raw);
     return '服务器风控拦截了这次请求${id != null ? '（编号 ${id.group(1)}）' : ''}。'
-        '请先停几分钟不要反复点，稍后再试；也可以先在微信「我去图书馆」里操作一次再回来。'
+        '请先停几分钟不要反复点；建议在设置里重新扫码登录图书馆'
+        '（新版会保存完整会话 Cookie），再预约。'
         '如持续拦截，请携带编号联系图书馆管理员核查。';
   }
 
@@ -406,11 +407,13 @@ class TraceIntService {
       '%257Brank%257D%257D%257D'
       '&response_type=code&scope=snsapi_userinfo&state=1&connect_redirect=1';
 
+  // 与近期更新的 NJX912/libseat 抓包一致的新版微信 UA；
+  // 旧 Chrome/81 UA 与新版 App-Version 不匹配易触发风控。
   static const String _userAgent =
-      'Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/81.0.4044.138 Safari/537.36 '
-      'NetType/WIFI MicroMessenger/7.0.20.1781(0x6700143B) '
-      'WindowsWechat(0x63070626)';
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 NetType/WIFI '
+      'MicroMessenger/7.0.20.1781(0x6700143B) WindowsWechat(0x63090a13) '
+      'UnifiedPCWindowsWechat(0xf2542035) XWEB/26134 Flue';
 
   final Dio _dio = Dio(
     BaseOptions(
@@ -524,11 +527,13 @@ class TraceIntService {
         'Cookie 不包含关键身份信息，可能是 code 已过期或已被使用，请重新扫码复制链接',
       );
     }
-    final List<String> parts = <String>['Authorization=$authorization'];
-    final String? serverId = cookies['SERVERID'];
-    if (serverId != null && serverId.isNotEmpty) {
-      parts.add('SERVERID=$serverId');
-    }
+    // 保存完整 Cookie 集合（PHPSESSID/SERVERID/Authorization 等）
+    // 并原样带上：真实微信会话不止两枚，只带 Authorization+
+    // SERVERID 易被风控判定异常（对照 NJX912/libseat 抓包组合）。
+    final List<String> parts = <String>[
+      for (final MapEntry<String, String> e in cookies.entries)
+        if (e.value.isNotEmpty) '${e.key}=${e.value}',
+    ];
     final String cookie = parts.join('; ');
     final DateTime? expiresAt = parseJwtExpiry(cookie);
     if (expiresAt != null && !expiresAt.isAfter(DateTime.now())) {
@@ -706,14 +711,14 @@ class TraceIntService {
         options: Options(
           headers: <String, String>{
             'User-Agent': _userAgent,
-            'Referer': 'https://web.traceint.com/web/index.html',
+            'Referer': 'https://web.traceint.com/',
             'Origin': 'https://web.traceint.com',
-            'App-Version': '2.0.11',
-            'app-version': '2.0.11',
+            // libseat 近期抓包为 2.2.9，旧 2.0.11 已过时。
+            'App-Version': '2.2.9',
+            'app-version': '2.2.9',
             'Cookie': cookie,
             'Content-Type': 'application/json',
-            'Accept': '*/*',
-            // 与 IGoLibrary 传输层一致的浏览器特征头，缺失易触发风控。
+            'Accept': 'application/json',
             'Connection': 'keep-alive',
             'Accept-Language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7',
             'Sec-Fetch-Site': 'same-site',
@@ -731,12 +736,10 @@ class TraceIntService {
     final Map<String, String> refreshed = <String, String>{};
     _collectSetCookies(response, refreshed);
     String updatedCookie = cookie;
-    for (final String name in <String>['SERVERID', 'Authorization']) {
-      final String? value = refreshed[name];
-      if (value != null &&
-          value.isNotEmpty &&
-          !updatedCookie.contains('$name=$value')) {
-        updatedCookie = _replaceCookieValue(updatedCookie, name, value);
+    for (final MapEntry<String, String> e in refreshed.entries) {
+      if (e.value.isNotEmpty &&
+          !updatedCookie.contains('${e.key}=${e.value}')) {
+        updatedCookie = _replaceCookieValue(updatedCookie, e.key, e.value);
       }
     }
     if (updatedCookie != cookie) {
