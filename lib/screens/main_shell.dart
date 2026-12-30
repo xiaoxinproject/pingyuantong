@@ -111,6 +111,11 @@ class _MainShellState extends State<MainShell> {
     if (mounted) {
       setState(() {
         _skipJwxtLogin = skipJwxt;
+        // 模式切换后 tab 数量变化，索引不能越界
+        final count = skipJwxt
+            ? _xxtNavigationItems.length
+            : _allNavigationItems.length;
+        if (_currentIndex >= count) _currentIndex = count - 1;
       });
     }
   }
@@ -184,8 +189,8 @@ class _MainShellState extends State<MainShell> {
         case 3:
           return const YdxyLoginScreen(key: ValueKey('ydxy'));
         case 4:
-          return const YdxyLoginScreen(key: ValueKey('ydxy'));
-        case 5:
+          // 学习通模式共 5 栏，「我的」是最后一栏（索引 4）；
+          // 此前误写成学校应用页，导致点「我的」显示学校应用。
           return ProfileScreen(
             key: const ValueKey('profile'),
             dataManager: widget.dataManager,

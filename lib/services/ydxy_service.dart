@@ -179,6 +179,12 @@ class YdxyAppEntry {
   final String url;
   final String icon;
   final String group;
+
+  /// 应用描述（allList 的 YYMS 等），宫格不展示，原始条目里可见。
+  final String description;
+
+  /// 排序号（allList 的 PXH），无此字段为 null。
+  final int? sortOrder;
   final Map<String, dynamic> raw;
 
   const YdxyAppEntry({
@@ -186,6 +192,8 @@ class YdxyAppEntry {
     this.url = '',
     this.icon = '',
     this.group = '',
+    this.description = '',
+    this.sortOrder,
     this.raw = const {},
   });
 
@@ -360,14 +368,38 @@ class YdxyService {
   }
 
   /// 统一待办（ly-pd-mb，明文 JSON，头同加密接口）。
+  ///
+  /// 请求体与抓包实测一致（字段全字符串）；抓包 pageSize=3，
+  /// 这里先试 20 多取几条，服务器回 [500] 时按抓包原参数
+  /// pageSize=3 重试一次，排除 pageSize 超限导致 500 的可能。
   Future<YdxyApiResult> fetchTodos(YdxySession session) async {
+    final first = await _fetchTodosOnce(session, '20');
+    if (first.code != '500') return first;
+    final retry = await _fetchTodosOnce(session, '3');
+    return YdxyApiResult(
+      ok: retry.ok,
+      code: retry.code,
+      msg: retry.msg,
+      data: retry.data,
+      rawText: retry.rawText,
+      debugText:
+          '${retry.debugText}\n'
+          '注：pageSize=20 返回 [500]，已按抓包原参数 pageSize=3 重试'
+          '${retry.ok ? '成功' : '仍失败'}。',
+    );
+  }
+
+  Future<YdxyApiResult> _fetchTodosOnce(
+    YdxySession session,
+    String pageSize,
+  ) async {
     try {
       final response = await _dio.request<String>(
         '$_host/ly-pd-mb/todo/api/todo/client/list',
         data: jsonEncode({
           'sourceCode': '',
           'todoType': '6',
-          'pageSize': '20',
+          'pageSize': pageSize,
           'page': '1',
           'keyWord': '',
         }),
@@ -383,15 +415,11 @@ class YdxyService {
       return _parseEnvelope(
         response,
         aesKey: base64Decode(session.aesKeyB64),
-        debugFor: (code, msg) => _debugText(
-          session,
-          'POST',
-          '/ly-pd-mb/todo/api/todo/client/list',
-          includeUserAuthType: true,
-          code: code,
-          msg: msg,
-          httpStatus: response.statusCode,
-        ),
+        debugFor: (code, msg) =>
+            '${_debugText(session, 'POST', '/ly-pd-mb/todo/api/todo/client/list', includeUserAuthType: true, code: code, msg: msg, httpStatus: response.statusCode)}\n'
+            '请求体：{"sourceCode":"","todoType":"6",'
+            '"pageSize":"$pageSize","page":"1","keyWord":""}'
+            '（明文 JSON，Content-Type: application/json）',
       );
     } on DioException catch (e) {
       return YdxyApiResult(
@@ -511,12 +539,72 @@ class YdxyService {
     return '$url?${Uri.encodeComponent(cipher)}';
   }
 
+  /// 值是否像网页链接。allList 拼音字段里链接/打开方式可能在
+  /// OPENAPPLICATION、METHOD、SK、ZDLX、LX 之一，值语义未知，
+  /// 只认含 http / h5_separation / .html 或以 / 开头的值，
+  /// 避免把原生路由名、方法名误当链接打开。
+  static bool _looksLikeLink(String value) {
+    final v = value.trim();
+    return v.startsWith('http://') ||
+        v.startsWith('https://') ||
+        v.startsWith('/') ||
+        v.contains('h5_separation') ||
+        v.contains('.html');
+  }
+
+  /// 图标地址补全：YYTB 等相对路径补业务主机名；纯名称类
+  /// 值（无斜杠无扩展名）不当图标，返回空走首字头像回退。
+  static String _absoluteIconUrl(String icon) {
+    final v = icon.trim();
+    if (v.isEmpty || v == 'null') return '';
+    if (v.startsWith('http://') || v.startsWith('https://')) return v;
+    if (v.startsWith('//')) return 'http:$v';
+    if (v.startsWith('/')) return '$_host$v';
+    if (v.contains('/') || v.contains('.')) {
+      return '$_host/${v.replaceFirst(RegExp(r'^\./'), '')}';
+    }
+    return '';
+  }
+
+  /// USEABLE/ZT 是否明确表示不可用。值语义未实测，只过滤
+  /// 明确的 0/false/N/no（布尔 false、数字 0 同理），其它
+  /// 值一律保留，避免误杀；若过滤后一条不剩，调用方回退
+  /// 未过滤结果（防 ZT=0 实际表示正常时整页空白）。
+  static bool _explicitlyUnavailable(Map<dynamic, dynamic> node) {
+    for (final key in ['USEABLE', 'ZT']) {
+      final value = node[key];
+      if (value == null) continue;
+      if (value is bool) {
+        if (!value) return true;
+        continue;
+      }
+      if (value is num) {
+        if (value == 0) return true;
+        continue;
+      }
+      final text = value.toString().trim().toLowerCase();
+      if (text == '0' || text == 'false' || text == 'n' || text == 'no') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// 从未知结构递归提取应用条目：带 children 类列表的节点视为分组，
   /// 带名称且带链接/图标的节点视为应用。
+  ///
+  /// allList 真机实测结构（2026-12-30）：顶层数组 164 条，字段为
+  /// 拼音首字母——YYMC 应用名称、YYTB 应用图标、YYMS 应用描述、
+  /// YYFL 应用分类、PXH 排序号、YYID 应用ID、YYLX 应用类型、
+  /// USEABLE 是否可用、ZT 状态、GXSJ 更新时间、DJCS 点击次数；
+  /// 链接/打开方式在 OPENAPPLICATION/METHOD/LX/ZDLX/SK 之一
+  /// （值未实测，按 [_looksLikeLink] 识别）。
   static List<YdxyAppEntry> parseAppEntries(dynamic data) {
     final entries = <YdxyAppEntry>[];
+    final filteredOut = <YdxyAppEntry>[];
     final seen = <String>{};
     const nameKeys = [
+      'YYMC',
       'appName',
       'name',
       'title',
@@ -541,8 +629,15 @@ class YdxyService {
       'path',
       'route',
       'address',
+      // allList 拼音字段：链接/打开方式候选，值需像链接才采用
+      'OPENAPPLICATION',
+      'METHOD',
+      'SK',
+      'ZDLX',
+      'LX',
     ];
     const iconKeys = [
+      'YYTB',
       'icon',
       'logo',
       'iconUrl',
@@ -553,6 +648,7 @@ class YdxyService {
       'appIcon',
     ];
     const groupKeys = [
+      'YYFL',
       'groupName',
       'group',
       'categoryName',
@@ -608,16 +704,18 @@ class YdxyService {
       var url = '';
       for (final key in urlKeys) {
         final candidate = node[key]?.toString().trim() ?? '';
-        if (candidate.startsWith('http')) {
+        if (_looksLikeLink(candidate)) {
           url = candidate;
           break;
         }
-        if (url.isEmpty && candidate.isNotEmpty && candidate != 'null') {
-          url = candidate;
-        }
       }
-      final icon = _absoluteUrl(_pickString(node, iconKeys));
-      if (url.isEmpty && icon.isEmpty && childLists.isEmpty) {
+      final icon = _absoluteIconUrl(_pickString(node, iconKeys));
+      // allList 条目带 YYMC/YYID 即认定为应用，即使没识别出
+      // 链接/图标也要展示，点按看全部字段排查链接在哪个字段。
+      final isAppListEntry =
+          _pickString(node, ['YYMC']).isNotEmpty ||
+          _pickString(node, ['YYID']).isNotEmpty;
+      if (url.isEmpty && icon.isEmpty && childLists.isEmpty && !isAppListEntry) {
         // 只有名字、没链接没图标，多半是中间节点，继续往下找
         for (final value in node.values) {
           if (value is Map || value is List) walk(value, group, depth + 1);
@@ -628,18 +726,45 @@ class YdxyService {
       final entry = YdxyAppEntry(
         name: name,
         url: _absoluteUrl(url),
-        icon: icon.startsWith('http') ? icon : '',
+        icon: icon,
         group: entryGroup.isNotEmpty ? entryGroup : group,
+        description: _pickString(node, [
+          'YYMS',
+          'description',
+          'desc',
+          'remark',
+          'intro',
+        ]),
+        sortOrder: int.tryParse(_pickString(node, ['PXH'])),
         raw: Map<String, dynamic>.from(
           node.map((k, v) => MapEntry(k.toString(), v)),
         ),
       );
-      final dedupeKey = '${entry.name}|${entry.url}';
-      if (seen.add(dedupeKey)) entries.add(entry);
+      // 去重带上 YYID/id：同名无链接条目不能互相吞掉
+      final id = _pickString(node, ['YYID', 'id', 'appId']);
+      final dedupeKey = '${entry.name}|${entry.url}|$id';
+      if (!seen.add(dedupeKey)) return;
+      if (_explicitlyUnavailable(node)) {
+        filteredOut.add(entry);
+      } else {
+        entries.add(entry);
+      }
     }
 
     walk(data, '', 0);
-    return entries;
+    // USEABLE/ZT 语义未实测：过滤后一条不剩说明判断反了，
+    // 回退未过滤结果，避免宫格整页空白。
+    final result = entries.isEmpty ? filteredOut : entries;
+    // 按 PXH 排序（无排序号的保持原相对顺序，索引作次序键
+    // 保证稳定；分组顺序由页面按首次出现顺序决定）。
+    final indexed = result.asMap().entries.toList()
+      ..sort((a, b) {
+        final bySort = (a.value.sortOrder ?? 1 << 30).compareTo(
+          b.value.sortOrder ?? 1 << 30,
+        );
+        return bySort != 0 ? bySort : a.key.compareTo(b.key);
+      });
+    return [for (final item in indexed) item.value];
   }
 
   /// 从未知结构提取待办条目。

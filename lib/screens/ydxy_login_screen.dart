@@ -183,11 +183,11 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       _loadLibraryNum(session),
     ]);
     if (!mounted) return;
-    // 会话失效（含 [1000] 用户未登录）或待办 [500]：账号管理里
-    // 存了密码就自动重新登录一次再重试；没存密码时由失效卡片
-    // 引导去账号管理补填。手动刷新会再次允许重登。
-    final needRelogin =
-        _sessionDead || _todoState.code == '500' || session.rawUserJson.isEmpty;
+    // 只有应用中心（allList）判定会话失效、或老会话缺登录原文时
+    // 才自动重新登录：allList 能拉到数据说明鉴权至少部分通了，
+    // 待办/首页模块/借阅数等次要接口失败只在各自区块报错，
+    // 不触发整页「登录已失效」横幅。手动刷新会再次允许重登。
+    final needRelogin = _appState.dead || session.rawUserJson.isEmpty;
     if (needRelogin && allowRelogin) {
       final config = _accountManager.activeAccount?.ydxy;
       if (config != null && config.password.isNotEmpty) {
@@ -292,8 +292,9 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     setState(() => _libraryNum = YdxyService.extractNumber(result.data));
   }
 
-  bool get _sessionDead =>
-      _todoState.dead || _appState.dead || _moduleState.dead;
+  /// 整页「登录已失效」横幅只看应用中心：allList 是本页主接口，
+  /// 它通了就说明会话可用，次要接口失败不整页报警。
+  bool get _sessionDead => _appState.dead;
 
   @override
   Widget build(BuildContext context) {
@@ -342,15 +343,19 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
                       padding: const EdgeInsets.all(16),
                       children: [
                         _buildSessionCard(theme, _session!),
-                        if (_sessionDead ||
-                            _todoState.code == '500' ||
-                            _session!.rawUserJson.isEmpty) ...[
+                        if (_sessionDead) ...[
                           const SizedBox(height: 16),
                           _buildSessionDeadCard(theme),
+                        ] else if (_session!.rawUserJson.isEmpty) ...[
+                          // 应用中心能拉到但老会话缺登录原文：H5 入口
+                          // 拼不了登录态，提示补填密码重新登录，
+                          // 不误报「登录已失效/被挤下线」。
+                          const SizedBox(height: 16),
+                          _buildRawJsonHintCard(theme),
                         ],
                         const SizedBox(height: 16),
                         _buildTodoSection(theme),
-                        if (_modules.isNotEmpty) ...[
+                        if (_modules.isNotEmpty || _moduleState.error != null) ...[
                           const SizedBox(height: 16),
                           _buildAppSection(
                             theme,
@@ -457,10 +462,10 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     final hasPassword = config != null && config.password.isNotEmpty;
     final message = _reloginError ??
         (hasPassword
-            ? '登录已失效（可能被 I萍院 App 挤下线），自动重新登录后仍未恢复。'
+            ? '应用中心接口返回登录失效，自动重新登录后仍未恢复。'
                   '可点右上角刷新重试，或退出后重新登录。'
-            : '登录已失效（可能被 I萍院 App 挤下线），且账号管理里没有保存 '
-                  'I萍院 密码，无法自动重新登录。请去账号管理补填 I萍院 '
+            : '应用中心接口返回登录失效，且账号管理里没有保存 I萍院 '
+                  '密码，无法自动重新登录。请去账号管理补填 I萍院 '
                   '密码，再回到本页即可自动恢复。');
     return Card(
       elevation: 0,
@@ -486,6 +491,46 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
                 onPressed: _openAccountManage,
                 child: const Text('去账号管理补填密码'),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 老会话缺登录原文时的提示卡（非失效报警）。
+  Widget _buildRawJsonHintCard(ThemeData theme) {
+    return Card(
+      elevation: 0,
+      color: theme.colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.info_outline,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _reloginError ??
+                        '当前是旧版本保存的登录会话，应用列表可以正常拉取，'
+                            '但打开报修、意见通等 H5 入口需要重新登录补齐登录态。'
+                            '账号管理里没有保存 I萍院 密码，请去补填后再回到本页，'
+                            '或退出后重新登录。',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: _openAccountManage,
+              child: const Text('去账号管理补填密码'),
+            ),
           ],
         ),
       ),
@@ -668,12 +713,18 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
 
   void _openApp(YdxyAppEntry entry) {
     if (!entry.hasWebUrl) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            entry.url.isEmpty
-                ? '「${entry.name}」没有网页链接，可能是原生功能，暂无法打开'
-                : '「${entry.name}」链接不是网页地址：${entry.url}',
+      // 没识别出网页链接：直接展示该条目全部字段键值，方便
+      // 截图反馈链接/打开方式到底在哪个字段（长按同效）。
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => _RawDataScreen(
+            title: '${entry.name} · 原始数据',
+            summary:
+                '未识别到网页链接（可能是原生功能，或链接字段未适配）。'
+                '以下为该条目全部字段，截图反馈即可继续适配。'
+                '${entry.description.isEmpty ? '' : '\n描述：${entry.description}'}',
+            rawText: const JsonEncoder.withIndent('  ').convert(entry.raw),
           ),
         ),
       );
