@@ -22,10 +22,12 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'account_manager.dart';
@@ -207,10 +209,12 @@ class WanxiaoShowerException implements Exception {
 
 class WanxiaoShowerService {
   static const String _base = 'https://ncap.pxu.edu.cn';
+  // HTTP 头只能 ASCII：UA 里不能带中文（此前 lyAppName/I萍院
+  // 会让 HttpClient 直接抛错，表现为 DioExceptionType.unknown）。
   static const String _userAgent =
       'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 '
-      'lyAppName/I萍院 lyAppVersion/3.2.0_67 lySource/lyydxy';
+      'lyAppVersion/3.2.0_67 lySource/lyydxy';
 
   final Dio _dio = Dio(
     BaseOptions(
@@ -219,7 +223,17 @@ class WanxiaoShowerService {
       responseType: ResponseType.plain,
       validateStatus: (int? status) => true,
     ),
-  );
+  )..httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () {
+        final HttpClient client = HttpClient();
+        // 学校站证书链可能不全：仅对 ncap.pxu.edu.cn 放宽校验，
+        // 其他域名仍走系统校验。
+        client.badCertificateCallback =
+            (X509Certificate cert, String host, int port) =>
+                host == 'ncap.pxu.edu.cn';
+        return client;
+      },
+    );
 
   // ───────────── 本地存储（按萍苑通账号隔离） ─────────────
 
@@ -292,6 +306,35 @@ class WanxiaoShowerService {
     ).join();
   }
 
+  /// 区分错误类型展示，不再只报 DioExceptionType.unknown。
+  static String _describeDioError(DioException e) {
+    final Object? cause = e.error;
+    final String detail = cause?.toString() ?? e.message ?? '';
+    switch (e.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+        return '连接用水服务超时，请检查网络后重试';
+      case DioExceptionType.badCertificate:
+        return '用水服务证书校验失败，请稍后再试（$detail）';
+      case DioExceptionType.connectionError:
+        return '无法连接用水服务（ncap.pxu.edu.cn），'
+            '请检查网络或稍后再试';
+      case DioExceptionType.badResponse:
+        return '用水服务返回异常（HTTP ${e.response?.statusCode}）';
+      case DioExceptionType.cancel:
+        return '请求已取消';
+      case DioExceptionType.unknown:
+        if (cause is HandshakeException || cause is TlsException) {
+          return '用水服务 TLS 握手失败，可能是证书问题，请稍后再试';
+        }
+        if (cause is SocketException) {
+          return '无法连接用水服务，请检查网络后重试';
+        }
+        return '网络请求失败${detail.isEmpty ? '' : '：$detail'}';
+    }
+  }
+
   Future<dynamic> _call(
     String method,
     String path, {
@@ -320,14 +363,23 @@ class WanxiaoShowerService {
             'Signdata': _sign(captcha),
             'User-Agent': _userAgent,
             'Referer': '$_base/user/',
+            'Origin': _base,
+            'Accept': 'application/json, text/plain, */*',
             if (body != null) 'Content-Type': 'application/json',
           },
         ),
       );
     } on DioException catch (e) {
-      throw WanxiaoShowerException('网络请求失败：${e.message ?? e.type}');
+      throw WanxiaoShowerException(_describeDioError(e));
     }
     final String text = response.data?.toString() ?? '';
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      await clearToken();
+      throw const WanxiaoShowerException(
+        '水卡登录态已失效，请重新同步登录',
+        authExpired: true,
+      );
+    }
     Map<String, dynamic> json;
     try {
       json = jsonDecode(text) as Map<String, dynamic>;
