@@ -39,14 +39,19 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
   String? _error;
   List<YdxyAppEntry> _apps = YdxyService.curatedAppEntries(const []);
 
-  /// 8 入口 SVG 图标（assets/icons/school/，统一 48 viewBox、
-  /// 3px 圆头描边、浅色圆角底，每入口一个主题色）。
+  /// 入口 SVG 图标（assets/icons/school/，统一 48 viewBox、
+  /// Google Material 实心字形、单色无底色）。颜色不写死在
+  /// SVG 里，渲染时用主题色染色：底 primaryContainer、
+  /// 字形 onPrimaryContainer，跟随莫奈动态取色与深浅色，
+  /// 与整个应用主题保持一致。赣青二课入口待抓包打通后
+  /// 加入 curated 列表，图标先备好。
   static const Map<String, String> _iconAssets = {
     '教务系统': 'assets/icons/school/jiaowu.svg',
     '移动迎新': 'assets/icons/school/yingxin.svg',
     '智慧学工': 'assets/icons/school/xuegong.svg',
     '心理健康平台': 'assets/icons/school/xinli.svg',
     '事务中心': 'assets/icons/school/shiwu.svg',
+    '赣青二课': 'assets/icons/school/ganqing.svg',
     '一卡通': 'assets/icons/school/yikatong.svg',
     '维修申报': 'assets/icons/school/weixiu.svg',
     '意见通': 'assets/icons/school/yijian.svg',
@@ -346,12 +351,27 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
         mainAxisAlignment: MainAxisAlignment.start,
         children: [
           const SizedBox(height: 6),
-          // 图标容器同尺寸：56x56
+          // 图标容器同尺寸：56x56。底色与字形都取主题色
+          // （primaryContainer / onPrimaryContainer），与
+          // Material 3 动态取色、深浅色模式保持一致。
           SizedBox(
             width: 56,
             height: 56,
             child: asset != null
-                ? SvgPicture.asset(asset, width: 56, height: 56)
+                ? Container(
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    padding: const EdgeInsets.all(11),
+                    child: SvgPicture.asset(
+                      asset,
+                      colorFilter: ColorFilter.mode(
+                        theme.colorScheme.onPrimaryContainer,
+                        BlendMode.srcIn,
+                      ),
+                    ),
+                  )
                 : _appFallbackIcon(theme, entry),
           ),
           const SizedBox(height: 6),

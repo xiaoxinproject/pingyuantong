@@ -59,8 +59,7 @@ void main() async {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         IcarusApp.navigatorKey.currentState?.push(
           MaterialPageRoute<void>(
-            builder: (BuildContext context) =>
-                const LibrarySettingsScreen(),
+            builder: (BuildContext context) => const LibrarySettingsScreen(),
           ),
         );
       });
@@ -106,19 +105,25 @@ class _IcarusAppState extends State<IcarusApp> {
     // 使用 DynamicColorBuilder 支持莫奈取色
     return DynamicColorBuilder(
       builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
-        // 优先使用系统动态颜色，否则使用默认种子色
-        final lightColorScheme =
-            lightDynamic ??
-            ColorScheme.fromSeed(
-              seedColor: _defaultSeedColor,
-              brightness: Brightness.light,
+        // 选了预设配色时用种子色生成并覆盖动态取色；
+        // 莫奈动态时优先系统动态颜色，否则默认种子色。
+        final seed = _themeService.palette.seed;
+        ColorScheme schemeFor(ColorScheme? dynamic, Brightness brightness) {
+          if (seed != null) {
+            return ColorScheme.fromSeed(
+              seedColor: seed,
+              brightness: brightness,
             );
-        final darkColorScheme =
-            darkDynamic ??
-            ColorScheme.fromSeed(
-              seedColor: _defaultSeedColor,
-              brightness: Brightness.dark,
-            );
+          }
+          return dynamic ??
+              ColorScheme.fromSeed(
+                seedColor: _defaultSeedColor,
+                brightness: brightness,
+              );
+        }
+
+        final lightColorScheme = schemeFor(lightDynamic, Brightness.light);
+        final darkColorScheme = schemeFor(darkDynamic, Brightness.dark);
 
         return MaterialApp(
           navigatorKey: IcarusApp.navigatorKey,
@@ -135,17 +140,65 @@ class _IcarusAppState extends State<IcarusApp> {
           theme: _buildTheme(lightColorScheme),
           darkTheme: _buildTheme(darkColorScheme),
           themeMode: _themeService.themeMode,
+          // 玻璃材质的环境光斑背景铺在所有页面之下，
+          // 半透明表面透出光斑才有磨砂/液态玻璃感。
+          builder: (context, child) => AppMaterialBackground(
+            material: _themeService.material,
+            child: child ?? const SizedBox.shrink(),
+          ),
           home: const AppNavigator(),
         );
       },
     );
   }
 
-  /// 构建主题（支持动态 ColorScheme）
-  ThemeData _buildTheme(ColorScheme colorScheme) {
+  /// 玻璃材质下把表面色降透明度：全 App 显式用
+  /// surface / surfaceContainer* 的卡片、弹窗、导航栏
+  /// 都会自动变半透明，不用逐个组件改。文字色不动，
+  /// 保证对比度。液态玻璃比磨砂透得多，拉开三档差距。
+  ColorScheme _materialScheme(ColorScheme scheme, AppMaterial material) {
+    if (!material.isGlass) return scheme;
+    final liquid = material == AppMaterial.liquidGlass;
+    Color a(Color c, double frosted, double liquidAlpha) =>
+        c.withValues(alpha: liquid ? liquidAlpha : frosted);
+    return scheme.copyWith(
+      surface: a(scheme.surface, 0.84, 0.60),
+      surfaceContainerLowest: a(scheme.surfaceContainerLowest, 0.68, 0.44),
+      surfaceContainerLow: a(scheme.surfaceContainerLow, 0.74, 0.50),
+      surfaceContainer: a(scheme.surfaceContainer, 0.80, 0.58),
+      surfaceContainerHigh: a(scheme.surfaceContainerHigh, 0.86, 0.66),
+      surfaceContainerHighest: a(scheme.surfaceContainerHighest, 0.90, 0.72),
+      primaryContainer: a(scheme.primaryContainer, 0.82, 0.62),
+      secondaryContainer: a(scheme.secondaryContainer, 0.82, 0.62),
+      tertiaryContainer: a(scheme.tertiaryContainer, 0.82, 0.62),
+    );
+  }
+
+  /// 构建主题（支持动态 ColorScheme 与三档材质）
+  ThemeData _buildTheme(ColorScheme rawScheme) {
+    final material = _themeService.material;
+    final colorScheme = _materialScheme(rawScheme, material);
+    final glass = material.isGlass;
+    final liquid = material == AppMaterial.liquidGlass;
+    // 玻璃边框：磨砂柔和描边，液态玻璃高光描边更亮更粗。
+    final glassSide = glass
+        ? BorderSide(
+            color: liquid
+                ? Color.lerp(
+                    colorScheme.primary,
+                    Colors.white,
+                    colorScheme.brightness == Brightness.dark ? 0.35 : 0.55,
+                  )!.withValues(alpha: 0.75)
+                : colorScheme.outline.withValues(alpha: 0.35),
+            width: liquid ? 1.2 : 1,
+          )
+        : BorderSide.none;
     return ThemeData(
       useMaterial3: true,
       colorScheme: colorScheme,
+      extensions: [AppMaterialTheme(material)],
+      // 玻璃材质下脚手架透明，露出环境光斑背景。
+      scaffoldBackgroundColor: glass ? Colors.transparent : null,
       // 全局页面过渡动画 - Material You 推荐的动画
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
@@ -156,7 +209,10 @@ class _IcarusAppState extends State<IcarusApp> {
       // 现代化卡片
       cardTheme: CardThemeData(
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(material.cardRadius),
+          side: glassSide,
+        ),
         color: colorScheme.surfaceContainerLowest,
         surfaceTintColor: Colors.transparent,
       ),
@@ -203,7 +259,8 @@ class _IcarusAppState extends State<IcarusApp> {
         centerTitle: true,
         elevation: 0,
         scrolledUnderElevation: 0,
-        backgroundColor: Colors.transparent,
+        // 玻璃材质下 AppBar 半透明，透出环境光斑。
+        backgroundColor: glass ? colorScheme.surface : Colors.transparent,
         surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(
           color: colorScheme.onSurface,
@@ -265,8 +322,9 @@ class _IcarusAppState extends State<IcarusApp> {
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: colorScheme.surface,
         surfaceTintColor: Colors.transparent,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          side: glassSide,
         ),
         dragHandleColor: colorScheme.outline.withValues(alpha: 0.4),
         dragHandleSize: const Size(40, 4),
@@ -277,7 +335,10 @@ class _IcarusAppState extends State<IcarusApp> {
         elevation: 0,
         backgroundColor: colorScheme.surface,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(liquid ? 32 : 28),
+          side: glassSide,
+        ),
       ),
       // 现代化 Snackbar
       snackBarTheme: SnackBarThemeData(

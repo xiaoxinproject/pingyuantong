@@ -12,6 +12,7 @@ import '../models/user.dart';
 import '../services/services.dart';
 import 'update_dialog.dart';
 import 'account_manage_screen.dart';
+import 'appearance_settings_screen.dart';
 
 /// 个人中心屏幕
 class ProfileScreen extends StatefulWidget {
@@ -471,9 +472,14 @@ class _ProfileScreenState extends State<ProfileScreen>
             theme,
             colorScheme,
             Icons.palette_outlined,
-            '主题设置',
-            themeService.themeModeDisplayName,
-            onTap: () => _showThemeDialog(),
+            '外观与主题',
+            themeService.summaryDisplayName,
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const AppearanceSettingsScreen(),
+              ),
+            ).then((_) => setState(() {})),
           ),
           Divider(
             height: 1,
@@ -758,104 +764,6 @@ class _ProfileScreenState extends State<ProfileScreen>
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       child: const Text('退出登录'),
-    );
-  }
-
-  void _showThemeDialog() {
-    final colorScheme = Theme.of(context).colorScheme;
-    final themeService = ThemeService();
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      showDragHandle: false,
-      builder: (context) => Container(
-        decoration: BoxDecoration(
-          color: colorScheme.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: colorScheme.outline.withValues(alpha: 0.4),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 24),
-            Text(
-              '主题设置',
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 24),
-            _buildThemeOption(
-              context,
-              '跟随系统',
-              Icons.brightness_auto,
-              ThemeMode.system,
-              themeService.themeMode == ThemeMode.system,
-            ),
-            _buildThemeOption(
-              context,
-              '浅色模式',
-              Icons.light_mode_outlined,
-              ThemeMode.light,
-              themeService.themeMode == ThemeMode.light,
-            ),
-            _buildThemeOption(
-              context,
-              '深色模式',
-              Icons.dark_mode_outlined,
-              ThemeMode.dark,
-              themeService.themeMode == ThemeMode.dark,
-            ),
-            const SizedBox(height: 16),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildThemeOption(
-    BuildContext context,
-    String title,
-    IconData icon,
-    ThemeMode mode,
-    bool isSelected,
-  ) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final themeService = ThemeService();
-
-    return ListTile(
-      leading: Icon(
-        icon,
-        color: isSelected ? colorScheme.primary : colorScheme.onSurfaceVariant,
-      ),
-      title: Text(
-        title,
-        style: TextStyle(
-          fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-          color: isSelected ? colorScheme.primary : null,
-        ),
-      ),
-      trailing: isSelected
-          ? Icon(Icons.check_circle, color: colorScheme.primary)
-          : null,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      selected: isSelected,
-      selectedTileColor: colorScheme.primaryContainer.withValues(alpha: 0.3),
-      onTap: () {
-        themeService.setThemeMode(mode);
-        Navigator.pop(context);
-        // 刷新当前页面以更新显示
-        setState(() {});
-      },
     );
   }
 

@@ -2,6 +2,8 @@
 /// 底部导航栏和页面切换
 library;
 
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
 import '../services/services.dart';
@@ -122,7 +124,6 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     // 根据学习通模式选择导航项
     final navigationItems = _skipJwxtLogin
         ? _xxtNavigationItems
@@ -150,21 +151,55 @@ class _MainShellState extends State<MainShell> {
             },
             child: _buildPage(),
           ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _currentIndex,
-            onDestinationSelected: (index) {
-              setState(() {
-                _currentIndex = index;
-              });
-            },
-            destinations: navigationItems,
-            backgroundColor: colorScheme.surface,
-            surfaceTintColor: Colors.transparent,
-            elevation: 0,
-            shadowColor: Colors.transparent,
-          ),
+          bottomNavigationBar: _buildBottomBar(navigationItems),
         );
       },
+    );
+  }
+
+  /// 底部导航：玻璃材质下半透明 + 背景模糊（只模糊这一处
+  /// 关键表面，滚动性能不受影响），普通材质保持实色。
+  Widget _buildBottomBar(List<NavigationDestination> items) {
+    final theme = Theme.of(context);
+    final material = AppMaterialTheme.of(context);
+    final bar = NavigationBar(
+      selectedIndex: _currentIndex,
+      onDestinationSelected: (index) {
+        setState(() {
+          _currentIndex = index;
+        });
+      },
+      destinations: items,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      shadowColor: Colors.transparent,
+    );
+    if (!material.isGlass) return bar;
+    final liquid = material == AppMaterial.liquidGlass;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(
+          sigmaX: material.blurSigma,
+          sigmaY: material.blurSigma,
+        ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(
+                color: liquid
+                    ? Color.lerp(
+                        theme.colorScheme.primary,
+                        Colors.white,
+                        theme.brightness == Brightness.dark ? 0.35 : 0.55,
+                      )!.withValues(alpha: 0.75)
+                    : theme.colorScheme.outline.withValues(alpha: 0.35),
+                width: liquid ? 1.2 : 1,
+              ),
+            ),
+          ),
+          child: bar,
+        ),
+      ),
     );
   }
 
