@@ -730,22 +730,26 @@ class _ProfileScreenState extends State<ProfileScreen>
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (subtitle.isNotEmpty) ...[
-                const SizedBox(width: 12),
-                Flexible(
-                  flex: 3,
-                  child: Text(
-                    subtitle,
-                    textAlign: TextAlign.right,
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
+              // 副标题占满剩余宽度并右对齐，箭头固定在最右侧
+              // 同一列，整页箭头垂直对齐，不被副标题长度挤偏。
+              Expanded(
+                flex: 3,
+                child: subtitle.isEmpty
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(left: 12),
+                        child: Text(
+                          subtitle,
+                          textAlign: TextAlign.right,
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+              ),
               const SizedBox(width: 8),
               Icon(Icons.chevron_right, color: colorScheme.onSurfaceVariant),
             ],
