@@ -26,12 +26,41 @@ class TraceIntException implements Exception {
   /// 服务器要求输入验证码（退座/预约等操作），UI 应弹验证码后重试。
   final bool needsCaptcha;
 
+  /// 服务器风控拦截（「访问行为异常，请求已拦截」），应暂停重试。
+  final bool riskBlocked;
+
   const TraceIntException(
     this.message, {
     this.authDenied = false,
     this.code,
     this.needsCaptcha = false,
+    this.riskBlocked = false,
   });
+
+  /// 是否为风控拦截文案。
+  static bool isRiskBlockedText(String text) =>
+      text.contains('访问行为异常') ||
+      text.contains('请求已拦截') ||
+      text.contains('行为异常');
+
+  /// 风控拦截时的友好提示（保留服务器编号供联系管理员）。
+  static String riskBlockedMessage(String raw) {
+    final RegExpMatch? id = RegExp(r'【(\d+)】').firstMatch(raw);
+    return '服务器风控拦截了这次请求${id != null ? '（编号 ${id.group(1)}）' : ''}。'
+        '请先停几分钟不要反复点，稍后再试；也可以先在微信「我去图书馆」里操作一次再回来。'
+        '如持续拦截，请携带编号联系图书馆管理员核查。';
+  }
+
+  /// 由服务器原样文案构造，自动识别风控拦截并换友好提示。
+  factory TraceIntException.fromMessage(String msg) {
+    if (isRiskBlockedText(msg)) {
+      return TraceIntException(riskBlockedMessage(msg), riskBlocked: true);
+    }
+    return TraceIntException(
+      msg,
+      needsCaptcha: msg.contains('验证码') || msg.toLowerCase().contains('captcha'),
+    );
+  }
 
   @override
   String toString() => message;
@@ -641,7 +670,30 @@ class TraceIntService {
   // ---------------------------------------------------------- GraphQL
 
   /// 发送 GraphQL 请求；[onCookieUpdated] 在 SERVERID 被服务端刷新时回调。
+  /// 全局请求节流：串行化并保持最小间隔，避免轮询/保活/操作
+  /// 叠加成高频请求触发 traceint 风控（真机已出现拦截）。
+  static Future<void> _requestChain = Future<void>.value();
+  static DateTime _lastRequestAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   Future<Map<String, dynamic>> _graphql(
+    String cookie,
+    String body, {
+    void Function(String newCookie)? onCookieUpdated,
+  }) {
+    final Future<Map<String, dynamic>> task = _requestChain.then((_) async {
+      final Duration since = DateTime.now().difference(_lastRequestAt);
+      const Duration minGap = Duration(milliseconds: 900);
+      if (since < minGap) {
+        await Future<void>.delayed(minGap - since);
+      }
+      _lastRequestAt = DateTime.now();
+      return _graphqlNow(cookie, body, onCookieUpdated: onCookieUpdated);
+    });
+    _requestChain = task.then((_) {}, onError: (_) {});
+    return task;
+  }
+
+  Future<Map<String, dynamic>> _graphqlNow(
     String cookie,
     String body, {
     void Function(String newCookie)? onCookieUpdated,
@@ -661,6 +713,12 @@ class TraceIntService {
             'Cookie': cookie,
             'Content-Type': 'application/json',
             'Accept': '*/*',
+            // 与 IGoLibrary 传输层一致的浏览器特征头，缺失易触发风控。
+            'Connection': 'keep-alive',
+            'Accept-Language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7',
+            'Sec-Fetch-Site': 'same-site',
+            'Sec-Fetch-Mode': 'cors',
+            'Sec-Fetch-Dest': 'empty',
           },
         ),
       );
@@ -698,6 +756,13 @@ class TraceIntService {
     try {
       json = Map<String, dynamic>.from(jsonDecode(text) as Map);
     } catch (_) {
+      if (TraceIntException.isRiskBlockedText(text)) {
+        throw TraceIntException(
+          TraceIntException.riskBlockedMessage(text),
+          riskBlocked: true,
+          code: status,
+        );
+      }
       throw TraceIntException(
         '服务器返回无法解析（HTTP $status）：'
         '${text.length > 200 ? text.substring(0, 200) : text}',
@@ -733,11 +798,13 @@ class TraceIntService {
         userAuthNull;
     final bool needsCaptcha =
         msg.contains('验证码') || msg.toLowerCase().contains('captcha');
+    final bool riskBlocked = TraceIntException.isRiskBlockedText(msg);
     throw TraceIntException(
-      msg,
+      riskBlocked ? TraceIntException.riskBlockedMessage(msg) : msg,
       authDenied: authDenied,
       code: code,
-      needsCaptcha: needsCaptcha,
+      needsCaptcha: needsCaptcha && !riskBlocked,
+      riskBlocked: riskBlocked,
     );
   }
 
@@ -1030,7 +1097,7 @@ class TraceIntService {
     final String? msg = _findMessage(json);
     if (msg != null) {
       if (msg.contains('成功')) return msg;
-      throw TraceIntException(msg);
+      throw TraceIntException.fromMessage(msg);
     }
     final Map<String, dynamic>? userAuth = _userAuth(json);
     final Object? reserve = userAuth?['reserve'];
@@ -1136,7 +1203,7 @@ class TraceIntService {
     final String? msg = _findMessage(json);
     final Object? result = _reserveField(json, 'reserveHold');
     if (result == null && msg != null && !msg.contains('成功')) {
-      throw TraceIntException(msg);
+      throw TraceIntException.fromMessage(msg);
     }
     return _asInt(result);
   }
@@ -1160,7 +1227,7 @@ class TraceIntService {
     if ((_asBool(result) ?? false) || (msg != null && msg.contains('成功'))) {
       return true;
     }
-    throw TraceIntException(msg ?? '取消暂离失败，服务器未返回明确结果');
+    throw TraceIntException.fromMessage(msg ?? '取消暂离失败，服务器未返回明确结果');
   }
 
   /// 退座（释放已签到座位）。libId/seatName 取当前预约。
@@ -1194,7 +1261,7 @@ class TraceIntService {
     final String? msg = _findMessage(json);
     final Object? result = _reserveField(json, 'reserveRelease');
     if (result == null && msg != null && !msg.contains('成功')) {
-      throw TraceIntException(msg);
+      throw TraceIntException.fromMessage(msg);
     }
     return _asInt(result);
   }
@@ -1288,7 +1355,7 @@ class TraceIntService {
       if ((_asBool(result) ?? false) || (msg != null && msg.contains('成功'))) {
         return 'blueSignByApp';
       }
-      throw TraceIntException(msg ?? '蓝牙签到未成功');
+      throw TraceIntException.fromMessage(msg ?? '蓝牙签到未成功');
     } catch (e) {
       throw TraceIntException('蓝牙签到失败：$e（首次通道提示：$firstError）');
     }
@@ -1316,7 +1383,7 @@ class TraceIntService {
     if (text != null) return text;
     if (msg != null) {
       if (msg.contains('成功')) return msg;
-      throw TraceIntException(msg);
+      throw TraceIntException.fromMessage(msg);
     }
     throw const TraceIntException('二维码签到失败，服务器未返回明确结果');
   }

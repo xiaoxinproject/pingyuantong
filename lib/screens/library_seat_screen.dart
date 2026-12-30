@@ -373,7 +373,7 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen>
     _load();
     // 页面停留期间 20 秒轻量轮询预约状态：微信端回座/退座后
     // App 端自动同步。凭证过期/页面离开时停止。
-    _pollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+    _pollTimer = Timer.periodic(const Duration(seconds: 60), (_) {
       final LibrarySession? session = _session;
       if (!mounted || session == null || session.isExpired || _busy) return;
       _refreshReservation();
