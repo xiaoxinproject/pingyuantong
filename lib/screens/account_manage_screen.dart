@@ -14,7 +14,15 @@ import 'xxt_sign_accounts_screen.dart';
 class AccountManageScreen extends StatefulWidget {
   final VoidCallback? onAccountSwitch;
 
-  const AccountManageScreen({super.key, this.onAccountSwitch});
+  /// 打开后直接弹出当前账号的 I萍院 配置（设置页「I萍院 账号」
+  /// 入口用，只做账号管理，不进学校应用功能页）。
+  final bool openYdxyConfigForActive;
+
+  const AccountManageScreen({
+    super.key,
+    this.onAccountSwitch,
+    this.openYdxyConfigForActive = false,
+  });
 
   @override
   State<AccountManageScreen> createState() => _AccountManageScreenState();
@@ -27,6 +35,20 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
   void initState() {
     super.initState();
     _accountManager.addListener(_onAccountChanged);
+    if (widget.openYdxyConfigForActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await _accountManager.init();
+        if (!mounted) return;
+        final active = _accountManager.activeAccount;
+        if (active != null) {
+          _showYdxyDialog(active);
+        } else {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('请先添加并切换到一个账号，再配置 I萍院')));
+        }
+      });
+    }
   }
 
   @override
@@ -644,8 +666,9 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
         defaultUsername: account.username,
         onSave: (ydxy) async {
           await _accountManager.updateYdxy(account.id, ydxy);
-          if (ydxy == null) {
-            // 清除配置时一并退出 I萍院 会话
+          if (ydxy == null && _accountManager.activeAccount?.id == account.id) {
+            // 清除当前账号配置时一并退出 I萍院 会话；
+            // 清除非当前账号配置不影响当前会话，防串号误登出
             await YdxyService().logout();
           }
           if (mounted) {

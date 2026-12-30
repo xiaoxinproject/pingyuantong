@@ -4,7 +4,6 @@ library;
 
 import 'library_seat_screen.dart';
 import 'pdd_pickup_screen.dart';
-import 'ydxy_login_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -502,11 +501,14 @@ class _ProfileScreenState extends State<ProfileScreen>
             theme,
             colorScheme,
             Icons.school_outlined,
-            'I萍院',
-            '移动校园',
+            'I萍院 账号',
+            '配置/切换账号',
             onTap: () => Navigator.push(
               context,
-              MaterialPageRoute(builder: (context) => const YdxyLoginScreen()),
+              MaterialPageRoute(
+                builder: (context) =>
+                    const AccountManageScreen(openYdxyConfigForActive: true),
+              ),
             ),
           ),
           Divider(

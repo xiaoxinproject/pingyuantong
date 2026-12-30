@@ -139,7 +139,7 @@ class AccountManager extends ChangeNotifier {
         password: password,
         displayName: displayName ?? existing.displayName,
         schoolName: schoolName ?? existing.schoolName,
-        xuexitong: xuexitong,
+        xuexitong: xuexitong ?? existing.xuexitong,
         ydxy: ydxy ?? existing.ydxy,
         lastLoginAt: DateTime.now(),
         isActive: setAsActive,

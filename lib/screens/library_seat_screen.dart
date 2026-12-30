@@ -50,6 +50,13 @@ class LibraryHomeCard extends StatefulWidget {
   State<LibraryHomeCard> createState() => _LibraryHomeCardState();
 }
 
+/// 暂离时长文案：60 分钟=1 小时，30 分钟=半小时。
+String _holdDurationText(int minutes) {
+  if (minutes >= 60) return '1 小时（$minutes 分钟）';
+  if (minutes == 30) return '半小时（30 分钟）';
+  return '$minutes 分钟';
+}
+
 class _LibraryHomeCardState extends State<LibraryHomeCard> {
   final TraceIntService _service = TraceIntService();
   LibrarySession? _session;
@@ -390,10 +397,35 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
     final LibrarySession? session = _session;
     final TraceIntReservation? r = _reservation;
     if (session == null || r == null || _busy) return;
+    // 暂离时长由场馆规则 lib_hold_ttl 决定：GraphQL 内省确认
+    // reserveHold 无任何参数，客户端无法传 60/30 分钟。
+    // 目标 1 小时；规则不足 1 小时（如 30 分钟）自动按规则
+    // 时长暂离，并把最终生效时长显示给用户。
+    int? ruleMinutes;
+    if (r.libId != null) {
+      try {
+        final TraceIntRule rule = await _service.fetchRule(
+          session.cookie,
+          r.libId!,
+          onCookieUpdated: _onCookieUpdated,
+        );
+        ruleMinutes = int.tryParse(rule.holdTtlMinutes ?? '');
+      } catch (_) {
+        // 规则拉取失败不挡暂离，时长以服务器实际返回为准。
+      }
+    }
+    final String durationHint = ruleMinutes == null
+        ? '暂离保留时长以场馆规则为准（目标 1 小时，'
+              '不支持时自动按半小时/规则时长）'
+        : ruleMinutes >= 60
+        ? '暂离保留 ${_holdDurationText(ruleMinutes)}'
+        : '本场馆暂离上限 ${_holdDurationText(ruleMinutes)}，'
+              '不足 1 小时，将自动按该时长暂离';
+    if (!mounted) return;
     if (!await _confirm(
       '暂留座位',
       '确定暂离 ${r.displayLib} ${r.seatName} 号座位吗？'
-          '请在暂离保留时间内回来，超时座位会被释放。',
+          '$durationHint，请在保留时间内回来，超时座位会被释放。',
       '暂留座位',
     )) {
       return;
@@ -404,8 +436,23 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen> {
         session.cookie,
         onCookieUpdated: _onCookieUpdated,
       );
-      _snack(result != null ? '已暂留座位（服务器返回：$result）' : '已暂留座位');
       await _refreshReservation();
+      // 最终生效时长：优先按服务器暂离截止时间反推，
+      // 其次规则时长，再次服务器返回数值。
+      final int? holdTs = _reservation?.holdDateTs;
+      final int? remainMinutes = (holdTs != null && holdTs > 0)
+          ? ((holdTs - DateTime.now().millisecondsSinceEpoch ~/ 1000) / 60)
+                .ceil()
+          : null;
+      final int? effective = (remainMinutes != null && remainMinutes > 0)
+          ? remainMinutes
+          : (ruleMinutes ?? result);
+      _snack(
+        effective != null
+            ? '已暂留座位，暂离保留 ${_holdDurationText(effective)}'
+                  '${holdTs != null && holdTs > 0 ? '（至 ${_tsText(holdTs)}）' : ''}'
+            : '已暂留座位',
+      );
     } catch (e) {
       _showError(e);
     } finally {
@@ -1555,7 +1602,12 @@ class _LibrarySeatMapScreenState extends State<LibrarySeatMapScreen> {
       lines.add('预约有效时长：${rule.seatTtlMinutes} 分钟');
     }
     if (rule.holdTtlMinutes != null) {
-      lines.add('暂离保留：${rule.holdTtlMinutes} 分钟');
+      final int? holdMinutes = int.tryParse(rule.holdTtlMinutes!);
+      lines.add(
+        holdMinutes != null
+            ? '暂离保留：${_holdDurationText(holdMinutes)}'
+            : '暂离保留：${rule.holdTtlMinutes} 分钟',
+      );
     }
     if (rule.validateTime != null) {
       lines.add('签到时限：${rule.validateTime}');

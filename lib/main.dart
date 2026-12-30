@@ -599,6 +599,8 @@ class _AppNavigatorState extends State<AppNavigator>
     // 1. 完全清除所有服务状态
     _jwxtService.clearSession(); // 清除教务系统会话
     XxtService().clearSession(); // 清除学习通会话
+    XxtSignService().clearSession(); // 清除学习通签到会话，防串号
+    await YdxyService().logout(); // 清除 I萍院 会话，新账号进学校应用时按其配置自动登录
 
     // 2. 清除数据管理器
     _dataManager?.dispose();
@@ -703,6 +705,8 @@ class _AppNavigatorState extends State<AppNavigator>
     await AuthStorage.resetSilentLoginFailCount(); // 重置失败计数
     await AuthStorage.setSkipJwxtLogin(false); // 清除跳过登录标志
     XxtService().clearSession(); // 清除学习通登录状态
+    XxtSignService().clearSession(); // 清除学习通签到会话
+    await YdxyService().logout(); // 清除 I萍院 会话
     _dataManager?.dispose();
     _dataManager = null;
     setState(() {
