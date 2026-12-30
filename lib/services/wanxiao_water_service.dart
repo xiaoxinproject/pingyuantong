@@ -568,7 +568,7 @@ class WanxiaoWaterService {
       final String label = meter.typeLabel.isEmpty
           ? '剩余'
           : '${meter.typeLabel}剩余';
-      parts.add('$label ${meter.odd}');
+      parts.add('$label ${meter.odd} ${meter.typeLabel == '水' ? '吨' : '度'}');
     }
     return parts.join(' · ');
   }

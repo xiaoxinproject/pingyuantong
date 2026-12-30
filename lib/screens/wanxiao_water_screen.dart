@@ -9,6 +9,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/notification_service.dart';
 import '../services/wanxiao_water_service.dart';
@@ -22,6 +23,53 @@ String _fmtTime(int? ms) {
   final DateTime t = DateTime.fromMillisecondsSinceEpoch(ms);
   String two(int v) => v.toString().padLeft(2, '0');
   return '${t.month}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
+}
+
+
+/// 房间简名：「主分区（1-16、19、20栋）_20#公寓_3层_308」→「20栋 308」。
+/// 解析不出栋号或房间号时回退原名。
+String shortRoomName(String name) {
+  if (name.isEmpty) return name;
+  String? building;
+  // 优先「20#公寓 / 20号公寓 / 20号楼」，其次「_20栋」，最后任意「20栋」取最后一个。
+  for (final RegExp re in <RegExp>[
+    RegExp(r'(\d+)\s*[#号]\s*(?:公寓|宿舍|楼)'),
+    RegExp(r'[_\-\s](\d+)\s*栋'),
+  ]) {
+    final RegExpMatch? m = re.firstMatch(name);
+    if (m != null) { building = m.group(1); break; }
+  }
+  if (building == null) {
+    final List<RegExpMatch> all = RegExp(r'(\d+)\s*栋').allMatches(name).toList();
+    if (all.isNotEmpty) building = all.last.group(1);
+  }
+  String? room;
+  final RegExpMatch? roomMatch =
+      RegExp(r'(\d{3,4})\s*(?:室|寝)?\s*$').firstMatch(name.trim());
+  if (roomMatch != null) room = roomMatch.group(1);
+  if (building != null && room != null) return '$building栋 $room';
+  if (room != null && name.length > 12) return '$room 室';
+  return name;
+}
+
+/// 去缴费：直接打开完美校园 App；没装则回退官方一卡通网页。
+Future<void> openWanxiaoApp(BuildContext context) async {
+  const String pkg = 'com.newcapec.mobile.ncp';
+  for (final Uri uri in <Uri>[
+    Uri.parse('android-app://$pkg'),
+    Uri.parse('intent://#Intent;package=$pkg;'
+        'action=android.intent.action.MAIN;'
+        'category=android.intent.category.LAUNCHER;end'),
+  ]) {
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+  }
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(content: Text('未检测到完美校园 App，改打开一卡通网页缴费')),
+  );
+  await openEcardPage(context);
 }
 
 /// 首页「宿舍水电」卡片（图书馆选座与乐校通热水之间）。
@@ -99,7 +147,7 @@ class _WanxiaoWaterHomeCardState extends State<WanxiaoWaterHomeCard> {
       subtitle = '未配置账号，点此去设置';
     } else if (config.cachedSummary.isNotEmpty) {
       subtitle =
-          '${config.selectedRoomName.isEmpty ? '' : '${config.selectedRoomName} · '}'
+          '${config.selectedRoomName.isEmpty ? '' : '${shortRoomName(config.selectedRoomName)} · '}'
           '${config.cachedSummary}'
           '${_low ? ' · 电量不足请充值' : ''}'
           '${config.cachedAtMs == null ? '' : '（${_fmtTime(config.cachedAtMs)}）'}';
@@ -486,7 +534,7 @@ class _WanxiaoWaterScreenState extends State<WanxiaoWaterScreen> {
       config.lastLowAlertKey = key;
       await _service.saveConfig(config);
       await NotificationService().showLowElectricityNotification(
-        roomName: room.name,
+        roomName: shortRoomName(room.name),
         oddText: meter.odd,
         threshold: config.lowThreshold,
       );
@@ -664,7 +712,7 @@ class _WanxiaoWaterScreenState extends State<WanxiaoWaterScreen> {
                     '${_fmtNum(_config?.lowThreshold ?? 10)} 度',
                   ),
                   trailing: FilledButton(
-                    onPressed: () => openEcardPage(context),
+                    onPressed: () => openWanxiaoApp(context),
                     child: const Text('去缴费'),
                   ),
                 ),
@@ -680,7 +728,7 @@ class _WanxiaoWaterScreenState extends State<WanxiaoWaterScreen> {
                 children: _rooms
                     .map(
                       (WanxiaoRoom room) => ChoiceChip(
-                        label: Text(room.name),
+                        label: Text(shortRoomName(room.name)),
                         selected: room.roomVerify == _selected?.roomVerify,
                         onSelected: (_) => _selectRoom(room),
                       ),
@@ -690,7 +738,7 @@ class _WanxiaoWaterScreenState extends State<WanxiaoWaterScreen> {
               const SizedBox(height: 16),
             ] else if (_selected != null) ...<Widget>[
               Text(
-                _selected!.name,
+                shortRoomName(_selected!.name),
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.bold,
                 ),
@@ -719,13 +767,13 @@ class _WanxiaoWaterScreenState extends State<WanxiaoWaterScreen> {
               const SizedBox(height: 12),
             ],
             FilledButton.icon(
-              onPressed: () => openEcardPage(context),
+              onPressed: () => openWanxiaoApp(context),
               icon: const Icon(Icons.payment_outlined),
               label: const Text('去缴费'),
             ),
             const SizedBox(height: 6),
             Text(
-              '打开官方一卡通页面缴费，在页面内找缴费/智能水电入口。',
+              '跳转完美校园 App 缴费；未安装时改打开官方一卡通网页。',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
@@ -749,24 +797,24 @@ class _WanxiaoWaterScreenState extends State<WanxiaoWaterScreen> {
     WanxiaoMeter meter,
   ) {
     final bool abnormal = meter.status == '0';
+    final bool isWater = meter.typeLabel == '水';
+    final String unit = isWater ? '吨' : '度';
+    final String oddLabel = meter.typeLabel.isEmpty
+        ? '剩余量'
+        : isWater
+        ? '剩余水量'
+        : '剩余电量';
+    final double? oddValue = meter.oddValue;
+    final bool negative = oddValue != null && oddValue < 0;
     final List<(String, String)> rows = <(String, String)>[
-      if (meter.odd.isNotEmpty)
-        (
-          '剩余${meter.typeLabel.isEmpty
-              ? '量'
-              : meter.typeLabel == '电'
-              ? '电量'
-              : '水量'}',
-          meter.typeLabel == '电' ? '${meter.odd} 度' : meter.odd,
-        ),
-      if (meter.todayUse.isNotEmpty) ('今日用量', meter.todayUse),
-      if (meter.use.isNotEmpty) ('累计读数', meter.use),
-      if (meter.sumBuy.isNotEmpty) ('累计购入', meter.sumBuy),
+      if (meter.todayUse.isNotEmpty) ('今日用量', '${meter.todayUse} $unit'),
+      if (meter.use.isNotEmpty) ('累计读数', '${meter.use} $unit'),
+      if (meter.sumBuy.isNotEmpty) ('累计购入', '${meter.sumBuy} $unit'),
       if (meter.status.isNotEmpty)
         (
           '运行状态',
           abnormal
-              ? '异常/欠费（0）'
+              ? '异常/欠费'
               : meter.status == '1'
               ? '正常'
               : meter.status,
@@ -785,37 +833,90 @@ class _WanxiaoWaterScreenState extends State<WanxiaoWaterScreen> {
             Row(
               children: <Widget>[
                 Icon(
-                  meter.typeLabel == '水'
+                  isWater
                       ? Icons.water_drop_outlined
                       : Icons.bolt_outlined,
                   color: abnormal ? colorScheme.error : colorScheme.primary,
                 ),
                 const SizedBox(width: 8),
-                Text(meter.title, style: theme.textTheme.titleMedium),
+                Expanded(
+                  child: Text(
+                    meter.typeLabel.isEmpty ? meter.title : meter.typeLabel,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+                if (meter.deviceName.isNotEmpty)
+                  Text(
+                    meter.deviceName,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
               ],
             ),
-            const SizedBox(height: 10),
-            for (final (String label, String value) in rows)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: <Widget>[
-                    Text(
-                      label,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+            if (meter.odd.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: <Widget>[
+                  Text(
+                    oddLabel,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
                     ),
-                    Text(
-                      value,
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    meter.odd,
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: negative || abnormal
+                          ? colorScheme.error
+                          : colorScheme.onSurface,
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    unit,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
+              if (negative)
+                Text(
+                  '服务器返回负数，可能为欠费/预存口径，请以完美校园为准。',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.error,
+                  ),
+                ),
+            ],
+            if (rows.isNotEmpty) ...<Widget>[
+              const Divider(height: 20),
+              for (final (String label, String value) in rows)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      Text(
+                        label,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      Text(
+                        value,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ],
         ),
       ),
@@ -913,25 +1014,6 @@ class _WanxiaoWaterScreenState extends State<WanxiaoWaterScreen> {
                 ),
               ),
             ),
-            const Divider(height: 24),
-            for (final WanxiaoDailyRecord d in shown.reversed)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: <Widget>[
-                    Text(d.date),
-                    Text(
-                      '用电 ${_fmtNum(d.dayUse)} 度'
-                      '${d.odd == null ? '' : ' · 剩余 ${_fmtNum(d.odd!)}'}'
-                      '${d.sumUse == null ? '' : ' · 累计 ${_fmtNum(d.sumUse!)}'}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
           ],
         ),
       ),

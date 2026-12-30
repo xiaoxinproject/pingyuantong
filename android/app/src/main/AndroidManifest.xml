@@ -153,6 +153,8 @@
         </intent>
         <!-- 查询超星学习通应用 -->
         <package android:name="com.chaoxing.mobile" />
+        <!-- 查询完美校园应用（宿舍水电去缴费跳转） -->
+        <package android:name="com.newcapec.mobile.ncp" />
         <!-- 查询应用市场 -->
         <intent>
             <action android:name="android.intent.action.VIEW" />

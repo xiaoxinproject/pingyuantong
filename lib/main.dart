@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'services/services.dart';
 import 'services/library_keep_alive.dart';
 import 'screens/screens.dart';
+import 'screens/wanxiao_water_screen.dart' show openWanxiaoApp;
 import 'models/account.dart';
 
 void main() async {
@@ -44,6 +45,10 @@ void main() async {
 
   // 图书馆登录保活（默认开，设置页可关）+ 过期提醒点击直达设置页。
   NotificationService.onNotificationTap = (String? payload) {
+    if (payload == 'low_electricity') {
+      final BuildContext? ctx = IcarusApp.navigatorKey.currentContext;
+      if (ctx != null) openWanxiaoApp(ctx);
+    }
     if (payload == 'library_cookie_expiry') {
       IcarusApp.navigatorKey.currentState?.push(
         MaterialPageRoute<void>(
@@ -54,6 +59,12 @@ void main() async {
   };
   LibraryKeepAlive.instance.start();
   NotificationService().launchPayload().then((String? payload) {
+    if (payload == 'low_electricity') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final BuildContext? ctx = IcarusApp.navigatorKey.currentContext;
+        if (ctx != null) openWanxiaoApp(ctx);
+      });
+    }
     if (payload == 'library_cookie_expiry') {
       // 等首帧后跳转，避免 Navigator 未就绪。
       WidgetsBinding.instance.addPostFrameCallback((_) {
