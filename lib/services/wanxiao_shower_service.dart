@@ -314,6 +314,7 @@ class WanxiaoShowerService {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
+      case DioExceptionType.transformTimeout:
         return '连接用水服务超时，请检查网络后重试';
       case DioExceptionType.badCertificate:
         return '用水服务证书校验失败，请稍后再试（$detail）';
