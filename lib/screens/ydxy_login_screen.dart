@@ -81,7 +81,9 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
 
     if (config != null &&
         config.password.isNotEmpty &&
-        (session == null || session.userId != config.username)) {
+        (session == null ||
+            session.userId != config.username ||
+            session.rawUserJson.isEmpty)) {
       final result = await _service.login(config.username, config.password);
       if (result is YdxyLoginSuccess) {
         session = result.session;
@@ -184,7 +186,8 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     // 会话失效（含 [1000] 用户未登录）或待办 [500]：账号管理里
     // 存了密码就自动重新登录一次再重试；没存密码时由失效卡片
     // 引导去账号管理补填。手动刷新会再次允许重登。
-    final needRelogin = _sessionDead || _todoState.code == '500';
+    final needRelogin =
+        _sessionDead || _todoState.code == '500' || session.rawUserJson.isEmpty;
     if (needRelogin && allowRelogin) {
       final config = _accountManager.activeAccount?.ydxy;
       if (config != null && config.password.isNotEmpty) {
@@ -339,7 +342,9 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
                       padding: const EdgeInsets.all(16),
                       children: [
                         _buildSessionCard(theme, _session!),
-                        if (_sessionDead || _todoState.code == '500') ...[
+                        if (_sessionDead ||
+                            _todoState.code == '500' ||
+                            _session!.rawUserJson.isEmpty) ...[
                           const SizedBox(height: 16),
                           _buildSessionDeadCard(theme),
                         ],
@@ -680,10 +685,10 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       MaterialPageRoute(
         builder: (_) => _YdxyWebScreen(
           title: entry.name,
-          url: entry.url,
-          headers: session == null
-              ? const {}
-              : _service.webAuthHeaders(session),
+          // H5 入口拼加密 user_parm（意见通 JS 证实的机制）
+          url: session == null
+              ? entry.url
+              : _service.h5UrlWithUserParm(entry.url, session),
         ),
       ),
     );
@@ -924,19 +929,14 @@ class _RawDataScreen extends StatelessWidget {
 
 /// 应用中心 H5 通用 WebView 页。
 ///
-/// H5 前端自带 ydxy 加密协议，登录态注入方式（JS bridge /
-/// URL 参数 / localStorage）待抓包确认；目前初始请求带与原生
-/// 一致的鉴权头，页面若提示未登录属预期内的待适配项。
+/// 登录态经 URL 的加密 user_parm 传入（见
+/// YdxyService.h5UrlWithUserParm）；UA 追加 I萍院 原生标识
+/// （抓包实测 lyAppName/lyAppVersion/lySource）。
 class _YdxyWebScreen extends StatefulWidget {
   final String title;
   final String url;
-  final Map<String, String> headers;
 
-  const _YdxyWebScreen({
-    required this.title,
-    required this.url,
-    this.headers = const {},
-  });
+  const _YdxyWebScreen({required this.title, required this.url});
 
   @override
   State<_YdxyWebScreen> createState() => _YdxyWebScreenState();
@@ -964,11 +964,13 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
           if (_loading) const LinearProgressIndicator(minHeight: 2),
           Expanded(
             child: InAppWebView(
-              initialUrlRequest: URLRequest(
-                url: WebUri(widget.url),
-                headers: widget.headers,
-              ),
+              initialUrlRequest: URLRequest(url: WebUri(widget.url)),
               initialSettings: InAppWebViewSettings(
+                userAgent:
+                    'Mozilla/5.0 (Linux; Android 13; Mobile) '
+                    'AppleWebKit/537.36 (KHTML, like Gecko) '
+                    'Chrome/120.0.0.0 Mobile Safari/537.36 '
+                    'lyAppName/I萍院 lyAppVersion/3.2.0_67 lySource/lyydxy',
                 javaScriptEnabled: true,
                 domStorageEnabled: true,
                 mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,

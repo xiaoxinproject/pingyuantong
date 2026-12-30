@@ -35,12 +35,20 @@ class YdxySession {
   /// 在响应缺 userId 时回退到登录输入）。
   final String loginUserId;
 
+  /// 登录响应解密出的完整 user JSON 原文。意见通 H5 公开 JS
+  /// 证实：业务接口 Access-Token = AES-ECB(user JSON 原文,
+  /// 协商密钥)，不是重构的字段子集——字段缺失/多余都会被
+  /// 服务器判「用户未登录」[1000]。老版本会话没有原文，
+  /// 需重新登录补齐。
+  final String rawUserJson;
+
   const YdxySession({
     required this.aesKeyB64,
     required this.onlyCode,
     required this.sessionKey,
     required this.userInfo,
     this.loginUserId = '',
+    this.rawUserJson = '',
   });
 
   String _pick(List<String> keys) {
@@ -102,6 +110,7 @@ class YdxySession {
     'sessionKey': sessionKey,
     'userInfo': userInfo,
     'loginUserId': loginUserId,
+    'rawUserJson': rawUserJson,
   };
 
   factory YdxySession.fromJson(Map<String, dynamic> json) => YdxySession(
@@ -110,6 +119,7 @@ class YdxySession {
     sessionKey: json['sessionKey']?.toString() ?? '',
     userInfo: Map<String, dynamic>.from((json['userInfo'] as Map?) ?? const {}),
     loginUserId: json['loginUserId']?.toString() ?? '',
+    rawUserJson: json['rawUserJson']?.toString() ?? '',
   );
 }
 
@@ -254,8 +264,12 @@ class YdxyService {
   }) {
     final aesKey = base64Decode(session.aesKeyB64);
     return {
+      // 有登录原文就加密原文（H5 JS 证实的协议）；老会话无原文
+      // 时退回字段子集，页面会触发重新登录补齐原文。
       'Access-Token': _AesEcb.encryptText(
-        jsonEncode(_headJson(session)),
+        session.rawUserJson.isNotEmpty
+            ? session.rawUserJson
+            : jsonEncode(_headJson(session)),
         aesKey,
       ),
       if (includeUserAuthType) 'userAuthType': 'YDXY',
@@ -283,6 +297,7 @@ class YdxyService {
       '请求头：Access-Token'
           '${includeUserAuthType ? ' + userAuthType: YDXY' : ''}'
           ' + Unique-Code(长度${session.onlyCode.length}) + AppType: ydxy',
+      'Access-Token 来源：${session.rawUserJson.isNotEmpty ? '登录响应 user JSON 原文(${session.rawUserJson.length}字)' : '字段子集(老会话无原文，需重新登录)'}',
       '登录响应字段名：${session.userInfo.keys.join(', ')}',
       if (httpStatus != null) 'HTTP 状态：$httpStatus',
       '响应 code=$code msg=$msg',
@@ -478,13 +493,23 @@ class YdxyService {
     return url;
   }
 
-  /// 打开应用 H5 时给 WebView 初始请求带的鉴权头（与原生一致）。
-  /// 抓包显示 H5 前端自带 ydxy 协议（自己走密钥协商、调加密
-  /// 接口），登录态具体经 JS bridge / URL 参数 / localStorage
-  /// 哪种方式由原生传入尚未确认；这里先带原生请求头保证入口
-  /// 能打开，注入方式待入口 HTML 抓包确认后再补，不要臆造协议。
-  Map<String, String> webAuthHeaders(YdxySession session) =>
-      _authHeaders(session, includeUserAuthType: true);
+  /// 应用 H5 入口拼参。意见通 H5 公开静态 JS 分析证实：入口
+  /// 形如 /h5_separation/<应用>/index.html?<密文>，整个 query
+  /// 是 AES-128-ECB/Pkcs7 加密的 user_parm（即登录响应 user
+  /// JSON 原文），固定密钥为 JS 中 userInfoAeskey 解码后的
+  /// 16 字符。H5 解密后自己协商密钥，Access-Token 同样是
+  /// user JSON 原文加密。不同 H5 应用可能用不同固定密钥，
+  /// 先按意见通实现，真机验证报修等是否同密钥。
+  String h5UrlWithUserParm(String url, YdxySession session) {
+    if (session.rawUserJson.isEmpty) return url;
+    if (!url.contains('/h5_separation/')) return url;
+    if (url.contains('?')) return url;
+    final cipher = _AesEcb.encryptText(
+      session.rawUserJson,
+      Uint8List.fromList(utf8.encode('VlMmI3NDAtNTZjMi')),
+    );
+    return '$url?${Uri.encodeComponent(cipher)}';
+  }
 
   /// 从未知结构递归提取应用条目：带 children 类列表的节点视为分组，
   /// 带名称且带链接/图标的节点视为应用。
@@ -841,6 +866,7 @@ class YdxyService {
         sessionKey: sessionKey,
         userInfo: userInfo,
         loginUserId: userId,
+        rawUserJson: plain,
       );
       await prefs.setString(_sessionKey, jsonEncode(session.toJson()));
       return YdxyLoginSuccess(session);
