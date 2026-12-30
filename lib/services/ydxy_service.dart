@@ -219,7 +219,10 @@ class YdxyService {
             : _AesEcb.encryptText(jsonEncode(bodyJson ?? const {}), aesKey),
         options: Options(
           method: method,
-          headers: {'User-Agent': 'okhttp/3.12.0', ..._authHeaders(session)},
+          headers: <String, dynamic>{
+            'User-Agent': 'okhttp/3.12.0',
+            ..._authHeaders(session),
+          },
           contentType: method == 'GET' ? null : 'text/plain; charset=utf-8',
         ),
       );
@@ -245,7 +248,10 @@ class YdxyService {
         }),
         options: Options(
           method: 'POST',
-          headers: {'User-Agent': 'okhttp/3.12.0', ..._authHeaders(session)},
+          headers: <String, dynamic>{
+            'User-Agent': 'okhttp/3.12.0',
+            ..._authHeaders(session),
+          },
           contentType: 'application/json',
         ),
       );
@@ -300,7 +306,7 @@ class YdxyService {
     }
     // 待办接口 total 在信封层，合并进 data 便于展示
     if (data is List && envelope.containsKey('total')) {
-      data = {'list': data, 'total': envelope['total']};
+      data = <String, dynamic>{'list': data, 'total': envelope['total']};
     }
     return YdxyApiResult(
       ok: code == '0',
@@ -702,7 +708,7 @@ class YdxyService {
       data: body,
       options: Options(
         method: method,
-        headers: {'User-Agent': 'okhttp/3.12.0', ...headers},
+        headers: <String, dynamic>{'User-Agent': 'okhttp/3.12.0', ...headers},
         contentType: body == null ? null : 'text/plain; charset=utf-8',
       ),
     );
