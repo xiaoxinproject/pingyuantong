@@ -2,6 +2,7 @@
 /// 用户信息和设置选项
 library;
 
+import 'lexiaotong_screen.dart';
 import 'library_seat_screen.dart';
 import 'pdd_pickup_screen.dart';
 import 'package:flutter/material.dart';
@@ -508,6 +509,25 @@ class _ProfileScreenState extends State<ProfileScreen>
               MaterialPageRoute(
                 builder: (context) =>
                     const AccountManageScreen(openYdxyConfigForActive: true),
+              ),
+            ),
+          ),
+          Divider(
+            height: 1,
+            indent: 16,
+            endIndent: 16,
+            color: colorScheme.outline.withValues(alpha: 0.1),
+          ),
+          _buildSettingItem(
+            theme,
+            colorScheme,
+            Icons.water_drop_outlined,
+            '乐校通账号',
+            '登录/退出/记住密码',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const LexiaotongAccountScreen(),
               ),
             ),
           ),
