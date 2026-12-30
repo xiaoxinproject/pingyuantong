@@ -903,7 +903,11 @@ class _SelectDeviceScreenState extends State<_SelectDeviceScreen> {
       });
       if (schools.length == 1) _pickSchool(schools.first);
       if (schools.isEmpty) {
-        setState(() => _error = '服务器没有返回学校列表（诊断里有最近一次接口结果）');
+        setState(
+          () => _error =
+              '服务器没有返回学校列表。请返回上一页打开「原始数据 / 诊断」，'
+              '把诊断信息截图发回排查（诊断里有最近一次接口结果）',
+        );
       }
     } catch (e) {
       if (!mounted) return;

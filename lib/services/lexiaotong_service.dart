@@ -612,22 +612,43 @@ class LexiaotongService {
       }
     }
     final List<LexiaotongSchool> schools = <LexiaotongSchool>[];
+    final Set<String> seen = <String>{};
     if (list is List) {
       for (final dynamic item in list) {
-        if (item is! Map) continue;
-        final String id = _pick(item, <String>['schoolId', 'id', 'school_id']);
-        if (id.isEmpty) continue;
+        // 实测形态：schoolList 是学校 ID 的列表（元素为字符串/数字，
+        // 如 "80058"），不是对象列表；也兼容元素为 Map 的形态。
+        final String id;
+        String name = '';
+        String investorId = '';
+        if (item is Map) {
+          id = _pick(item, <String>['schoolId', 'id', 'school_id']);
+          name = _pick(item, <String>['schoolName', 'name', 'school_name']);
+          investorId = _pick(item, <String>['investorId', 'investor_id']);
+        } else if (item is String || item is num) {
+          id = item.toString().trim();
+        } else {
+          continue;
+        }
+        if (id.isEmpty || !seen.add(id)) continue;
         schools.add(
           LexiaotongSchool(
             schoolId: id,
-            schoolName: _pick(
-              item,
-              <String>['schoolName', 'name', 'school_name'],
-            ),
-            investorId: _pick(item, <String>['investorId', 'investor_id']),
+            schoolName: name,
+            investorId: investorId,
           ),
         );
       }
+    }
+    // 只有一所学校且此前已保存过学校名时补上显示名，不编造。
+    if (schools.length == 1 &&
+        schools.first.schoolName.isEmpty &&
+        config.schoolName.isNotEmpty &&
+        (config.schoolId.isEmpty || config.schoolId == schools.first.schoolId)) {
+      schools[0] = LexiaotongSchool(
+        schoolId: schools.first.schoolId,
+        schoolName: config.schoolName,
+        investorId: schools.first.investorId,
+      );
     }
     return schools;
   }
@@ -644,14 +665,28 @@ class LexiaotongService {
       method: 'GET',
       params: <String, Object?>{'schoolId': schoolId},
     );
-    if (data is Map) {
-      final dynamic info = data['investorInfo'] ?? data;
+    // 实测形态：返回列表，investorId 在 [0].investorInfo.investorId；
+    // 也兼容 Map 形态和第一项直接带 investorId。
+    dynamic node = data;
+    if (node is List) {
+      if (node.isEmpty) return '';
+      node = node.first;
+    }
+    if (node is Map) {
+      final dynamic info = node['investorInfo'] ?? node;
       if (info is Map) {
         return _pick(info, <String>['investorId', 'id', 'investor_id']);
       }
-      return _pick(data, <String>['investorId', 'investor_id']);
+      return _pick(node, <String>['investorId', 'investor_id']);
     }
-    return data?.toString() ?? '';
+    if (node is String || node is num) return node.toString();
+    return '';
+  }
+
+  int? _toInt(dynamic value) {
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value.trim());
+    return null;
   }
 
   LexiaotongArea _parseArea(dynamic node) {
@@ -712,7 +747,7 @@ class LexiaotongService {
             address: _pick(item, <String>['demo', 'address', 'addressMsg'])
                 .ifEmpty(name),
             siteId: _pick(item, <String>['id', 'siteId']),
-            siteFlag: (item['siteFlag'] as num?)?.toInt() ?? 0,
+            siteFlag: _toInt(item['siteFlag']) ?? 0,
           ),
         );
       }
@@ -725,7 +760,7 @@ class LexiaotongService {
       machineId: _pick(item, <String>['machineId', 'id']),
       machineName: _pick(item, <String>['machineName', 'name']),
       addressMsg: _pick(item, <String>['addressMsg', 'address', 'demo']),
-      curStatus: (item['curStatus'] as num?)?.toInt(),
+      curStatus: _toInt(item['curStatus']),
       curStatusMsg: _pick(item, <String>['curStatusMsg', 'statusMsg']),
       deviceVer: _pick(
         item,
@@ -953,6 +988,9 @@ class LexiaotongService {
               .ifEmpty(config.studentName);
       config.studentId =
           _pick(data, <String>['studentId', 'id']).ifEmpty(config.studentId);
+      config.schoolName =
+          _pick(data, <String>['schoolName', 'school_name'])
+              .ifEmpty(config.schoolName);
       await saveConfig(config);
     }
   }
