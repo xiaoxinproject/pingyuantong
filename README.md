@@ -62,9 +62,7 @@ flutter build apk --release --target-platform android-arm64
 会话过期时自动重新登录后重试一次。当前周次优先使用用户设置的开学日期计算，否则按学期开始日期估算，可在设置中校准。
 
 ## 关于
-
-- 作者：xiaoxin（独立开发者）
-- 反馈：3447628980@qq.com，或提交 [GitHub Issues](https://github.com/xiaoxinproject/pingyuantong/issues)
+- 反馈：提交 [GitHub Issues](https://github.com/xiaoxinproject/pingyuantong/issues)
 - 支持：应用内「支持我」页面（微信 / 支付宝）
 
 ## 致谢与许可证
