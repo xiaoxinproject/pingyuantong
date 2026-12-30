@@ -10,6 +10,7 @@ import 'schedule_screen.dart';
 import 'study_screen.dart';
 import 'grades_screen.dart';
 import 'profile_screen.dart';
+import 'ydxy_login_screen.dart';
 
 /// 主导航框架
 class MainShell extends StatefulWidget {
@@ -55,6 +56,11 @@ class _MainShellState extends State<MainShell> {
       label: '成绩',
     ),
     NavigationDestination(
+      icon: Icon(Icons.grid_view_outlined),
+      selectedIcon: Icon(Icons.grid_view),
+      label: '学校应用',
+    ),
+    NavigationDestination(
       icon: Icon(Icons.person_outline),
       selectedIcon: Icon(Icons.person),
       label: '我的',
@@ -77,6 +83,11 @@ class _MainShellState extends State<MainShell> {
       icon: Icon(Icons.menu_book_outlined),
       selectedIcon: Icon(Icons.menu_book),
       label: '学习',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.grid_view_outlined),
+      selectedIcon: Icon(Icons.grid_view),
+      label: '学校应用',
     ),
     NavigationDestination(
       icon: Icon(Icons.person_outline),
@@ -153,8 +164,8 @@ class _MainShellState extends State<MainShell> {
   }
 
   Widget _buildPage() {
-    // 学习通模式下的页面索引映射：0=首页 1=课程表 2=学习 3=我的
-    // 完整模式下的页面索引映射：0=首页 1=课程表 2=学习 3=成绩 4=我的
+    // 学习通模式：0=首页 1=课程表 2=学习 3=学校应用 4=我的
+    // 完整模式：0=首页 1=课程表 2=学习 3=成绩 4=学校应用 5=我的
     if (_skipJwxtLogin) {
       // 学习通模式：跳过成绩页面
       switch (_currentIndex) {
@@ -171,6 +182,10 @@ class _MainShellState extends State<MainShell> {
         case 2:
           return const StudyScreen(key: ValueKey('study'));
         case 3:
+          return const YdxyLoginScreen(key: ValueKey('ydxy'));
+        case 4:
+          return const YdxyLoginScreen(key: ValueKey('ydxy'));
+        case 5:
           return ProfileScreen(
             key: const ValueKey('profile'),
             dataManager: widget.dataManager,
@@ -204,6 +219,8 @@ class _MainShellState extends State<MainShell> {
             dataManager: widget.dataManager,
           );
         case 4:
+          return const YdxyLoginScreen(key: ValueKey('ydxy'));
+        case 5:
           return ProfileScreen(
             key: const ValueKey('profile'),
             dataManager: widget.dataManager,

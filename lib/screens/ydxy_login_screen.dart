@@ -16,6 +16,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../models/account.dart';
 import '../services/account_manager.dart';
 import '../services/ydxy_service.dart';
+import 'account_manage_screen.dart';
 
 class YdxyLoginScreen extends StatefulWidget {
   const YdxyLoginScreen({super.key});
@@ -274,7 +275,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('I萍院'),
+        title: const Text('学校应用'),
         actions: [
           if (_session != null)
             IconButton(
@@ -677,6 +678,49 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
               onPressed: _loggingIn ? null : _logout,
               icon: const Icon(Icons.logout),
               label: const Text('退出登录'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGuideCard(ThemeData theme) {
+    return Card(
+      elevation: 0,
+      color: theme.colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('尚未登录 I萍院', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text(
+              '登录后这里会展示报修、意见通等全部学校应用入口和统一待办。'
+              '可以去账号管理添加 I萍院 账号（与教务、学习通并行），'
+              '也可以直接在下方登录，登录后会自动同步到账号管理。',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const AccountManageScreen(),
+                  ),
+                );
+                if (mounted) {
+                  setState(() => _loading = true);
+                  _init();
+                }
+              },
+              icon: const Icon(Icons.manage_accounts_outlined),
+              label: const Text('去账号管理添加'),
             ),
           ],
         ),
