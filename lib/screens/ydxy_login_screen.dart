@@ -60,6 +60,9 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
   List<YdxyAppEntry> _modules = const [];
   int? _libraryNum;
 
+  /// 应用中心搜索词（allList 全量 164 条，靠搜索快速定位）。
+  String _appQuery = '';
+
   @override
   void initState() {
     super.initState();
@@ -379,6 +382,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
                           title: '应用中心',
                           entries: _apps,
                           state: _appState,
+                          showSearch: true,
                         ),
                       ],
                     ),
@@ -561,6 +565,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     required String title,
     required List<YdxyAppEntry> entries,
     required _SectionState state,
+    bool showSearch = false,
   }) {
     if (entries.isEmpty) {
       return _sectionCard(
@@ -578,10 +583,22 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
         ),
       );
     }
+    final query = showSearch ? _appQuery.trim() : '';
+    final visible = query.isEmpty
+        ? entries
+        : entries
+              .where(
+                (entry) =>
+                    entry.name.contains(query) ||
+                    entry.group.contains(query) ||
+                    entry.description.contains(query),
+              )
+              .toList();
     final groups = <String, List<YdxyAppEntry>>{};
-    for (final entry in entries) {
+    for (final entry in visible) {
       groups.putIfAbsent(entry.group, () => []).add(entry);
     }
+    final linkCount = entries.where((entry) => entry.hasWebUrl).length;
     return _sectionCard(
       theme,
       title: '$title（${entries.length}）',
@@ -589,12 +606,41 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Text(
+            '共 ${entries.length} 个 · $linkCount 个可打开链接 · '
+            '${entries.length - linkCount} 个未识别链接（点按看全部字段）',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          if (showSearch) ...[
+            const SizedBox(height: 8),
+            TextField(
+              decoration: const InputDecoration(
+                hintText: '搜索应用，如 维修申报 / 意见通 / 一卡通',
+                prefixIcon: Icon(Icons.search),
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) => setState(() => _appQuery = value),
+            ),
+          ],
+          if (visible.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                '没有匹配「$query」的应用',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
           for (final group in groups.entries) ...[
             if (group.key.isNotEmpty) ...[
               Padding(
                 padding: const EdgeInsets.only(top: 8, bottom: 4),
                 child: Text(
-                  group.key,
+                  '${group.key}（${group.value.length}）',
                   style: theme.textTheme.titleSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -608,7 +654,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
                 crossAxisCount: 4,
                 mainAxisSpacing: 8,
                 crossAxisSpacing: 8,
-                childAspectRatio: 0.78,
+                childAspectRatio: 0.72,
               ),
               itemCount: group.value.length,
               itemBuilder: (context, index) =>
@@ -658,6 +704,16 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall,
           ),
+          if (entry.isIntranet || !entry.hasWebUrl)
+            Text(
+              entry.isIntranet ? '内网限定' : '无链接',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
         ],
       ),
     );
@@ -706,6 +762,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       MaterialPageRoute(
         builder: (_) => _YdxyWebScreen(
           title: entry.name,
+          entry: entry,
           // H5 入口拼加密 user_parm（意见通 JS 证实的机制）
           url: session == null
               ? entry.url
@@ -956,8 +1013,9 @@ class _RawDataScreen extends StatelessWidget {
 class _YdxyWebScreen extends StatefulWidget {
   final String title;
   final String url;
+  final YdxyAppEntry? entry;
 
-  const _YdxyWebScreen({required this.title, required this.url});
+  const _YdxyWebScreen({required this.title, required this.url, this.entry});
 
   @override
   State<_YdxyWebScreen> createState() => _YdxyWebScreenState();
@@ -966,6 +1024,15 @@ class _YdxyWebScreen extends StatefulWidget {
 class _YdxyWebScreenState extends State<_YdxyWebScreen> {
   InAppWebViewController? _controller;
   bool _loading = true;
+  String? _loadError;
+
+  /// 只展示 URL 的主机+路径，不展示 query（H5 拼参含登录态密文）。
+  String get _displayUrl {
+    final uri = Uri.tryParse(widget.url);
+    if (uri == null) return widget.url;
+    return '${uri.scheme}://${uri.host}'
+        '${uri.hasPort ? ':${uri.port}' : ''}${uri.path}';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -983,8 +1050,19 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
       body: Column(
         children: [
           if (_loading) const LinearProgressIndicator(minHeight: 2),
+          if (widget.entry?.isIntranet ?? false)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              color: Theme.of(
+                context,
+              ).colorScheme.errorContainer.withValues(alpha: 0.5),
+              child: const Text('内网限定，校外可能打不开'),
+            ),
           Expanded(
-            child: InAppWebView(
+            child: Stack(
+              children: [
+                InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(widget.url)),
               initialSettings: InAppWebViewSettings(
                 userAgent:
@@ -998,18 +1076,96 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
                 useWideViewPort: true,
                 loadWithOverviewMode: true,
               ),
-              onWebViewCreated: (controller) => _controller = controller,
-              onLoadStart: (_, _) {
-                if (mounted) setState(() => _loading = true);
-              },
-              onLoadStop: (_, _) {
-                if (mounted) setState(() => _loading = false);
-              },
-              onReceivedError: (_, request, _) {
-                if (mounted && request.isForMainFrame == true) {
-                  setState(() => _loading = false);
-                }
-              },
+                  onWebViewCreated: (controller) => _controller = controller,
+                  onLoadStart: (_, _) {
+                    if (mounted) {
+                      setState(() {
+                        _loading = true;
+                        _loadError = null;
+                      });
+                    }
+                  },
+                  onLoadStop: (_, _) {
+                    if (mounted) setState(() => _loading = false);
+                  },
+                  onReceivedError: (_, request, error) {
+                    if (mounted && request.isForMainFrame == true) {
+                      setState(() {
+                        _loading = false;
+                        _loadError =
+                            '页面加载失败：${error.description}'
+                            '（${error.type}）';
+                      });
+                    }
+                  },
+                  onReceivedHttpError: (_, request, response) {
+                    if (mounted &&
+                        request.isForMainFrame == true &&
+                        (response.statusCode ?? 0) >= 400) {
+                      setState(() {
+                        _loading = false;
+                        _loadError = '服务器返回 HTTP ${response.statusCode}';
+                      });
+                    }
+                  },
+                ),
+                if (_loadError != null)
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: Theme.of(context).colorScheme.surface,
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Icon(
+                              Icons.cloud_off_outlined,
+                              size: 48,
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                            const SizedBox(height: 16),
+                            SelectableText(
+                              '$_loadError\n地址：$_displayUrl'
+                              '${(widget.entry?.isIntranet ?? false) ? '\n内网限定，校外可能打不开' : ''}',
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 16),
+                            FilledButton(
+                              onPressed: () {
+                                setState(() => _loadError = null);
+                                _controller?.reload();
+                              },
+                              child: const Text('重试'),
+                            ),
+                            if (widget.entry != null) ...[
+                              const SizedBox(height: 8),
+                              OutlinedButton(
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => _RawDataScreen(
+                                      title:
+                                          '${widget.entry!.name} · 原始数据',
+                                      summary:
+                                          '打开失败，地址：$_displayUrl\n'
+                                          '以下为该条目全部字段，截图反馈'
+                                          '即可确认链接字段。',
+                                      rawText: const JsonEncoder.withIndent(
+                                        '  ',
+                                      ).convert(widget.entry!.raw),
+                                    ),
+                                  ),
+                                ),
+                                child: const Text('查看条目全部字段'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ],

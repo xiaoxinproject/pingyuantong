@@ -198,6 +198,10 @@ class YdxyAppEntry {
 
   /// 排序号（allList 的 PXH），无此字段为 null。
   final int? sortOrder;
+
+  /// 状态标注（USEABLE/ZT 等原始值），语义未实测时只标注不
+  /// 过滤，避免把可用条目静默吞掉。空表示无异常状态值。
+  final String statusNote;
   final Map<String, dynamic> raw;
 
   const YdxyAppEntry({
@@ -207,10 +211,14 @@ class YdxyAppEntry {
     this.group = '',
     this.description = '',
     this.sortOrder,
+    this.statusNote = '',
     this.raw = const {},
   });
 
   bool get hasWebUrl => url.startsWith('http://') || url.startsWith('https://');
+
+  /// 名称带「内网」的条目校外大概率打不开，宫格与打开时标注。
+  bool get isIntranet => name.contains('内网');
 }
 
 /// 统一待办条目（灵活解析）。
@@ -531,17 +539,21 @@ class YdxyService {
   }
 
   static String _absoluteUrl(String url) {
-    if (url.startsWith('//')) return 'http:$url';
-    if (url.startsWith('/')) return '$_host$url';
-    // 抓包实测应用 H5 入口形如 h5_separation/<应用>/，与业务
-    // 接口同主机；相对路径补主机名。其它无斜杠的短字符串多半
-    // 是原生路由名，不当网页链接。
-    if (url.startsWith('h5_separation/') ||
-        url.startsWith('h5/') ||
-        url.contains('.html')) {
-      return '$_host/$url';
+    final v = url.trim();
+    if (v.startsWith('http://') || v.startsWith('https://')) return v;
+    if (v.startsWith('//')) return 'http:$v';
+    if (v.startsWith('/')) return '$_host$v';
+    // 域名形（xxx.pxc.jx.cn/...、example.com:8080/path）补协议。
+    if (RegExp(
+      r'^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+(:\d+)?(/.*)?$',
+    ).hasMatch(v)) {
+      return 'http://$v';
     }
-    return url;
+    // 抓包实测应用 H5 入口形如 h5_separation/<应用>/，与业务
+    // 接口同主机；相对路径补主机名。带斜杠的路径形值同样补
+    // 主机名。其它无斜杠的短字符串多半是原生路由名，不当链接。
+    if (v.contains('/')) return '$_host/${v.replaceFirst(RegExp(r'^\./'), '')}';
+    return v;
   }
 
   /// 应用 H5 入口拼参。意见通 H5 公开静态 JS 分析证实：入口
@@ -573,17 +585,46 @@ class YdxyService {
     return '$url?${Uri.encodeComponent(cipher)}';
   }
 
-  /// 值是否像网页链接。allList 拼音字段里链接/打开方式可能在
-  /// OPENAPPLICATION、METHOD、SK、ZDLX、LX 之一，值语义未知，
-  /// 只认含 http / h5_separation / .html 或以 / 开头的值，
-  /// 避免把原生路由名、方法名误当链接打开。
+  /// 值是否像网页链接。allList 链接字段未实测确认，放宽识别：
+  /// http(s)://、//域名、h5_separation、.html、以 / 开头、
+  /// 域名形（a.b.cn/path）、带斜杠的路径形都算候选；无斜杠
+  /// 的短字符串（原生路由名/方法名/代码值）不算。
   static bool _looksLikeLink(String value) {
     final v = value.trim();
-    return v.startsWith('http://') ||
+    if (v.isEmpty || v == 'null' || v.contains(' ')) return false;
+    // 图片/图标文件名不当页面链接
+    if (RegExp(
+      r'\.(png|jpe?g|gif|svg|ico|webp)(\?.*)?$',
+      caseSensitive: false,
+    ).hasMatch(v)) {
+      return false;
+    }
+    if (v.startsWith('http://') ||
         v.startsWith('https://') ||
+        v.startsWith('//') ||
         v.startsWith('/') ||
         v.contains('h5_separation') ||
-        v.contains('.html');
+        v.contains('.html')) {
+      return true;
+    }
+    if (RegExp(
+      r'^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+(:\d+)?(/.*)?$',
+    ).hasMatch(v)) {
+      return true;
+    }
+    // 路径形：含斜杠且不像日期/纯数字编号
+    return v.contains('/') && RegExp(r'[a-zA-Z]').hasMatch(v);
+  }
+
+  /// 从任意字段值里提取链接：值本身像链接直接用；值是 JSON
+  /// 串/长文本时正则抠出其中的 http(s) 地址。
+  static String _extractLink(String value) {
+    final v = value.trim();
+    if (_looksLikeLink(v)) return v;
+    final match = RegExp(r'https?://[^\s"'
+        "'"
+        r'<>\\]+').firstMatch(v);
+    return match?.group(0) ?? '';
   }
 
   /// 图标地址补全：YYTB 等相对路径补业务主机名；纯名称类
@@ -600,29 +641,65 @@ class YdxyService {
     return '';
   }
 
-  /// USEABLE/ZT 是否明确表示不可用。值语义未实测，只过滤
-  /// 明确的 0/false/N/no（布尔 false、数字 0 同理），其它
-  /// 值一律保留，避免误杀；若过滤后一条不剩，调用方回退
-  /// 未过滤结果（防 ZT=0 实际表示正常时整页空白）。
-  static bool _explicitlyUnavailable(Map<dynamic, dynamic> node) {
-    for (final key in ['USEABLE', 'ZT']) {
+  /// USEABLE/ZT/ISOPENMENU/SFZSZYYLB 状态标注。真机实测：
+  /// allList 164 条按「0=false=不可用」过滤只剩 18 条，说明
+  /// 0 在这套数据里多半是正常值，过滤语义判断反了。这些
+  /// 字段一律不再过滤，只把原始值标注出来供核对。
+  static String _statusNote(Map<dynamic, dynamic> node) {
+    final parts = <String>[];
+    for (final key in ['USEABLE', 'ZT', 'ISOPENMENU', 'SFZSZYYLB']) {
       final value = node[key];
       if (value == null) continue;
-      if (value is bool) {
-        if (!value) return true;
+      final text = value.toString().trim();
+      if (text.isEmpty || text == '1' || text.toLowerCase() == 'true') {
         continue;
       }
-      if (value is num) {
-        if (value == 0) return true;
-        continue;
-      }
-      final text = value.toString().trim().toLowerCase();
-      if (text == '0' || text == 'false' || text == 'n' || text == 'no') {
-        return true;
-      }
+      parts.add('$key=$text');
     }
-    return false;
+    return parts.join(' ');
   }
+
+  /// I萍院 原生应用中心分类顺序与已知条目归属（2026-12-30
+  /// 小新真机截图对齐）。YYFL 若是代码值而非分类名，已知条目
+  /// 按此表归组，保证分类与原生一致；未知条目用 YYFL 原样。
+  static const List<String> nativeCategoryOrder = [
+    '微查询',
+    '行政办公',
+    '教学研究',
+    '学生工作',
+    '生活服务',
+  ];
+
+  static const Map<String, String> _nativeCategoryByName = {
+    '普通话成绩查询': '微查询',
+    '中小学教师资格考试': '微查询',
+    '全国计算机等级考试': '微查询',
+    '全国英语等级考试': '微查询',
+    '全国外语水平考试': '微查询',
+    '计算机软考成绩查询': '微查询',
+    '会计资格成绩查询': '微查询',
+    '我的问卷': '微查询',
+    '一表通': '行政办公',
+    '新教务系统': '教学研究',
+    '教务系统': '教学研究',
+    '网络教学平台': '教学研究',
+    '图书馆系统': '教学研究',
+    '双创平台(内网)': '教学研究',
+    '双创平台（内网）': '教学研究',
+    '毕业论文设计': '教学研究',
+    '英语写作平台': '教学研究',
+    '智慧实验室(内网)': '教学研究',
+    '智慧实验室（内网）': '教学研究',
+    '移动迎新': '学生工作',
+    '学信档案': '学生工作',
+    '智慧学工': '学生工作',
+    '心理健康平台': '学生工作',
+    '调查问卷': '学生工作',
+    '事务中心': '学生工作',
+    '一卡通': '生活服务',
+    '维修申报': '生活服务',
+    '意见通': '生活服务',
+  };
 
   /// 从未知结构递归提取应用条目：带 children 类列表的节点视为分组，
   /// 带名称且带链接/图标的节点视为应用。
@@ -635,7 +712,6 @@ class YdxyService {
   /// （值未实测，按 [_looksLikeLink] 识别）。
   static List<YdxyAppEntry> parseAppEntries(dynamic data) {
     final entries = <YdxyAppEntry>[];
-    final filteredOut = <YdxyAppEntry>[];
     final seen = <String>{};
     const nameKeys = [
       'YYMC',
@@ -735,12 +811,38 @@ class YdxyService {
         }
         return;
       }
+      // 链接识别：先按候选字段优先级，再扫全部字段（跳过
+      // 图标/名称/描述/日期类字段），任意值像链接即采用。
       var url = '';
       for (final key in urlKeys) {
-        final candidate = node[key]?.toString().trim() ?? '';
-        if (_looksLikeLink(candidate)) {
+        final candidate = _extractLink(node[key]?.toString() ?? '');
+        if (candidate.isNotEmpty) {
           url = candidate;
           break;
+        }
+      }
+      if (url.isEmpty) {
+        const skipKeys = {
+          'YYTB',
+          'icon',
+          'logo',
+          'YYMC',
+          'name',
+          'title',
+          'YYMS',
+          'description',
+          'GXSJ',
+          'YYFL',
+          'YYID',
+        };
+        for (final field in node.entries) {
+          if (skipKeys.contains(field.key.toString())) continue;
+          if (field.value is! String && field.value is! num) continue;
+          final candidate = _extractLink(field.value.toString());
+          if (candidate.isNotEmpty) {
+            url = candidate;
+            break;
+          }
         }
       }
       final icon = _absoluteIconUrl(_pickString(node, iconKeys));
@@ -760,11 +862,19 @@ class YdxyService {
         return;
       }
       final entryGroup = _pickString(node, groupKeys);
+      // 已知条目按 I萍院 原生分类归组（YYFL 可能是代码值）；
+      // 未知条目用 YYFL 原样，空分类归「其他」不丢弃。
+      final nativeGroup = _nativeCategoryByName[name.trim()];
+      final resolvedGroup =
+          nativeGroup ??
+          (entryGroup.isNotEmpty
+              ? entryGroup
+              : (group.isNotEmpty ? group : '其他'));
       final entry = YdxyAppEntry(
         name: name,
         url: _absoluteUrl(url),
         icon: icon,
-        group: entryGroup.isNotEmpty ? entryGroup : group,
+        group: resolvedGroup,
         description: _pickString(node, [
           'YYMS',
           'description',
@@ -773,29 +883,47 @@ class YdxyService {
           'intro',
         ]),
         sortOrder: int.tryParse(_pickString(node, ['PXH'])),
+        statusNote: _statusNote(node),
         raw: Map<String, dynamic>.from(
           node.map((k, v) => MapEntry(k.toString(), v)),
         ),
       );
-      // 去重带上 YYID/id：同名无链接条目不能互相吞掉
+      // 去重带上 YYID/id：同名无链接条目不能互相吞掉。
+      // 状态字段不再过滤（实测过滤会误杀 164 条中的绝大多数），
+      // 全部展示并标注 statusNote。
       final id = _pickString(node, ['YYID', 'id', 'appId']);
       final dedupeKey = '${entry.name}|${entry.url}|$id';
       if (!seen.add(dedupeKey)) return;
-      if (_explicitlyUnavailable(node)) {
-        filteredOut.add(entry);
-      } else {
-        entries.add(entry);
-      }
+      entries.add(entry);
     }
 
     walk(data, '', 0);
-    // USEABLE/ZT 语义未实测：过滤后一条不剩说明判断反了，
-    // 回退未过滤结果，避免宫格整页空白。
-    final result = entries.isEmpty ? filteredOut : entries;
-    // 按 PXH 排序（无排序号的保持原相对顺序，索引作次序键
-    // 保证稳定；分组顺序由页面按首次出现顺序决定）。
-    final indexed = result.asMap().entries.toList()
+    // 排序：分类按 I萍院 原生顺序（未知分类在其后、「其他」
+    // 最后），组内已知条目按原生次序、其余按 PXH，最后以
+    // 原始索引保证稳定。
+    int groupRank(String group) {
+      final index = nativeCategoryOrder.indexOf(group);
+      if (index >= 0) return index;
+      return group == '其他' ? 1000 : 100;
+    }
+
+    final nativeNameOrder = _nativeCategoryByName.keys.toList();
+    int nameRank(String name) {
+      final index = nativeNameOrder.indexOf(name.trim());
+      return index >= 0 ? index : 1000;
+    }
+
+    final indexed = entries.asMap().entries.toList()
       ..sort((a, b) {
+        final byGroup = groupRank(a.value.group).compareTo(
+          groupRank(b.value.group),
+        );
+        if (byGroup != 0) return byGroup;
+        // 同为未知分类时按分类名聚拢，避免同组条目被打散
+        final byGroupName = a.value.group.compareTo(b.value.group);
+        if (byGroupName != 0) return byGroupName;
+        final byName = nameRank(a.value.name).compareTo(nameRank(b.value.name));
+        if (byName != 0) return byName;
         final bySort = (a.value.sortOrder ?? 1 << 30).compareTo(
           b.value.sortOrder ?? 1 << 30,
         );
