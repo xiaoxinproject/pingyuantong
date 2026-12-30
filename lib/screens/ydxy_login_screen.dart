@@ -622,7 +622,7 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
   /// 一卡通探测：跳转轨迹（凭证值已打码）。
   final List<String> _navTrail = <String>[];
 
-  bool get _isEcard => widget.title == '一卡通' || widget.entry?.name == '一卡通';
+  bool get _isEcard => true; // 探测覆盖全部 WebView 页：洗浴/云缴费等子页均可抓
 
   static bool _sensitiveKey(String key) {
     final String k = key.toLowerCase();
@@ -834,7 +834,7 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
     await showDialog<void>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
-        title: const Text('一卡通探测结果'),
+        title: const Text('页面探测结果'),
         content: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
@@ -882,7 +882,7 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
           if (_isEcard)
             IconButton(
               icon: const Icon(Icons.radar_outlined),
-              tooltip: '一卡通探测（抓包）',
+              tooltip: '页面探测（抓包）',
               onPressed: _runProbe,
             ),
           IconButton(
