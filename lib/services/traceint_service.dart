@@ -8,6 +8,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,7 +23,15 @@ class TraceIntException implements Exception {
   /// 服务器错误码（可能为空）。
   final int? code;
 
-  const TraceIntException(this.message, {this.authDenied = false, this.code});
+  /// 服务器要求输入验证码（退座/预约等操作），UI 应弹验证码后重试。
+  final bool needsCaptcha;
+
+  const TraceIntException(
+    this.message, {
+    this.authDenied = false,
+    this.code,
+    this.needsCaptcha = false,
+  });
 
   @override
   String toString() => message;
@@ -293,8 +302,22 @@ class TraceIntOftenSeat {
   });
 
   String get displayName {
-    final String seat = seatName.isNotEmpty ? '$seatName 号座位' : '座位 $seatKey';
-    return libName.isEmpty ? seat : '$libName · $seat';
+    // 去重拼接：seatName/info 可能已含场馆名（如
+    // 「社会科学阅览室(2)157」），场馆名只出现一次。
+    String seat = seatName.trim();
+    final String lib = libName.trim();
+    if (lib.isNotEmpty) {
+      // libName 形如「社会科学阅览室(2) · 3楼」，逐段去重
+      for (final String part in lib.split('·')) {
+        final String p = part.trim();
+        if (p.isNotEmpty && seat.startsWith(p)) {
+          seat = seat.substring(p.length).trim();
+        }
+      }
+      if (seat.startsWith(lib)) seat = seat.substring(lib.length).trim();
+    }
+    final String seatText = seat.isNotEmpty ? '$seat 号座位' : '座位 $seatKey';
+    return lib.isEmpty ? seatText : '$lib · $seatText';
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -708,11 +731,14 @@ class TraceIntService {
         code == 40001 &&
         msg.toLowerCase().startsWith('access denied') &&
         userAuthNull;
-    String message = msg;
-    if (msg.contains('验证码') || msg.toLowerCase().contains('captcha')) {
-      message = '$msg（服务器要求验证码，当前版本暂不支持，请先在微信「我去图书馆」中操作）';
-    }
-    throw TraceIntException(message, authDenied: authDenied, code: code);
+    final bool needsCaptcha =
+        msg.contains('验证码') || msg.toLowerCase().contains('captcha');
+    throw TraceIntException(
+      msg,
+      authDenied: authDenied,
+      code: code,
+      needsCaptcha: needsCaptcha,
+    );
   }
 
   Map<String, dynamic>? _userAuth(Map<String, dynamic> json) {
@@ -897,9 +923,9 @@ class TraceIntService {
           diffStr: _asString(r['diff_str']),
           mistakeNum: _asInt(r['mistakeNum']),
           status: _asInt(r['status']),
-          expDate: _asInt(r['exp_date']),
-          validateDateTs: _asInt(r['validate_date']),
-          holdDateTs: _asInt(r['hold_date']),
+          expDate: _asTimestamp(r['exp_date']),
+          validateDateTs: _asTimestamp(r['validate_date']),
+          holdDateTs: _asTimestamp(r['hold_date']),
           forbidQrValid: _asString(r['forbidQrValid']),
         );
       }
@@ -949,11 +975,24 @@ class TraceIntService {
     String cookie,
     int libId,
     String seatKey, {
+    String captcha = '',
+    String captchaCode = '',
     void Function(String newCookie)? onCookieUpdated,
   }) async {
-    final String body = _reserveSeatBody
-        .replaceAll('ReplaceMeBySeatKey', seatKey)
-        .replaceAll('ReplaceMeByLibID', libId.toString());
+    final String body = _opBody(
+      'reserueSeat',
+      'mutation reserueSeat(\$libId: Int!, \$seatKey: String!, '
+          '\$captchaCode: String, \$captcha: String!) '
+          '{ userAuth { reserve { reserueSeat(libId: \$libId, '
+          'seatKey: \$seatKey, captchaCode: \$captchaCode, '
+          'captcha: \$captcha) } } }',
+      <String, dynamic>{
+        'libId': libId,
+        'seatKey': seatKey,
+        'captchaCode': captchaCode,
+        'captcha': captcha,
+      },
+    );
     final Map<String, dynamic> json = await _graphql(
       cookie,
       body,
@@ -1046,6 +1085,40 @@ class TraceIntService {
     return reserve is Map ? reserve[field] : null;
   }
 
+  /// 获取验证码图片。GraphQL 内省确认：
+  /// userAuth.prereserve.captcha 的 code/data 字段，code 为验证码
+  /// 标识（提交时作 captchaCode），data 为图片（Base64 或
+  /// data URI）。用户手动输入，不做自动识别。
+  Future<({String code, Uint8List image})> fetchCaptcha(
+    String cookie, {
+    void Function(String newCookie)? onCookieUpdated,
+  }) async {
+    final Map<String, dynamic> json = await _graphql(
+      cookie,
+      _opBody(
+        'captcha',
+        'query captcha { userAuth { prereserve { captcha { code data } } } }',
+        <String, dynamic>{},
+      ),
+      onCookieUpdated: onCookieUpdated,
+    );
+    _throwIfError(json);
+    final Map<String, dynamic>? userAuth = _userAuth(json);
+    final Object? prereserve = userAuth?['prereserve'];
+    final Object? captcha = prereserve is Map ? prereserve['captcha'] : null;
+    if (captcha is! Map) {
+      throw const TraceIntException('服务器未返回验证码图片');
+    }
+    final Map<String, dynamic> map = Map<String, dynamic>.from(captcha);
+    final String code = _asString(map['code']) ?? '';
+    String data = _asString(map['data']) ?? '';
+    if (data.contains(',')) data = data.split(',').last;
+    if (data.isEmpty) {
+      throw const TraceIntException('服务器返回的验证码图片为空');
+    }
+    return (code: code, image: base64Decode(data.trim()));
+  }
+
   /// 暂离（暂留座位）。返回服务器给的数值（疑为暂离分钟数），无则 null。
   Future<int?> holdSeat(
     String cookie, {
@@ -1095,6 +1168,8 @@ class TraceIntService {
     String cookie,
     int libId,
     String seatName, {
+    String captcha = '',
+    String captchaCode = '',
     void Function(String newCookie)? onCookieUpdated,
   }) async {
     final Map<String, dynamic> json = await _graphql(
@@ -1110,8 +1185,8 @@ class TraceIntService {
           'libId': libId,
           'seatName': seatName,
           'proofId': '',
-          'captcha': '',
-          'captchaCode': '',
+          'captcha': captcha,
+          'captchaCode': captchaCode,
         },
       ),
       onCookieUpdated: onCookieUpdated,
@@ -1350,6 +1425,22 @@ class TraceIntService {
 
   // ---------------------------------------------------------- 宽容解析
 
+  /// 时间戳解析：兼容 Unix 秒、毫秒与日期时间字符串
+  /// （hold_date 等字段形态未实测，逐字状态判断依赖它）。
+  static int? _asTimestamp(Object? value) {
+    final int? n = _asInt(value);
+    if (n != null) {
+      if (n <= 0) return n;
+      // 毫秒时间戳归一为秒
+      return n > 100000000000 ? n ~/ 1000 : n;
+    }
+    if (value is String && value.trim().isNotEmpty) {
+      final DateTime? dt = DateTime.tryParse(value.trim().replaceAll(' ', 'T'));
+      if (dt != null) return dt.millisecondsSinceEpoch ~/ 1000;
+    }
+    return null;
+  }
+
   static int? _asInt(Object? value) {
     if (value is int) return value;
     if (value is num) return value.toInt();
@@ -1390,8 +1481,6 @@ class TraceIntService {
   static const String _queryIndexBody =
       '{"operationName":"index","query":"query index(\$pos: String!, \$param: [hash]) {\\n userAuth {\\n oftenseat {\\n list {\\n id\\n info\\n lib_id\\n seat_key\\n status\\n }\\n }\\n message {\\n new(from: \\"system\\") {\\n has\\n from_user\\n title\\n num\\n }\\n indexMsg {\\n message_id\\n title\\n content\\n isread\\n isused\\n from_user\\n create_time\\n }\\n }\\n reserve {\\n reserve {\\n token\\n status\\n user_id\\n user_nick\\n sch_name\\n lib_id\\n lib_name\\n lib_floor\\n seat_key\\n seat_name\\n date\\n exp_date\\n exp_date_str\\n validate_date\\n hold_date\\n diff\\n diff_str\\n mark_source\\n isRecordUser\\n isChooseSeat\\n isRecord\\n mistakeNum\\n openTime\\n threshold\\n daynum\\n mistakeNum\\n closeTime\\n timerange\\n forbidQrValid\\n renewTimeNext\\n forbidRenewTime\\n forbidWechatCancle\\n }\\n getSToken\\n }\\n currentUser {\\n user_id\\n user_nick\\n user_mobile\\n user_sex\\n user_sch_id\\n user_sch\\n user_last_login\\n user_avatar(size: MIDDLE)\\n user_adate\\n user_student_no\\n user_student_name\\n area_name\\n user_deny {\\n deny_deadline\\n }\\n sch {\\n sch_id\\n sch_name\\n activityUrl\\n isShowCommon\\n isBusy\\n }\\n }\\n }\\n ad(pos: \$pos, param: \$param) {\\n name\\n pic\\n url\\n }\\n}","variables":{"pos":"App-首页"}}';
 
-  static const String _reserveSeatBody =
-      '{"operationName":"reserueSeat","query":"mutation reserueSeat(\$libId: Int!, \$seatKey: String!, \$captchaCode: String, \$captcha: String!) {\\n userAuth {\\n reserve {\\n reserueSeat(\\n libId: \$libId\\n seatKey: \$seatKey\\n captchaCode: \$captchaCode\\n captcha: \$captcha\\n )\\n }\\n }\\n}","variables":{"seatKey":"ReplaceMeBySeatKey","libId":ReplaceMeByLibID,"captchaCode":"","captcha":""}}';
 
   static const String _cancelBody =
       '{"operationName":"reserveCancle","query":"mutation reserveCancle(\$sToken: String!) {\\n userAuth {\\n reserve {\\n reserveCancle(sToken: \$sToken) {\\n timerange\\n img\\n hours\\n mins\\n per\\n }\\n }\\n }\\n}","variables":{"sToken":"ReplaceMe"}}';
