@@ -75,8 +75,9 @@ class LibrarySession {
       studentNo: studentNo ?? this.studentNo,
       schoolName: schoolName ?? this.schoolName,
       lockedLibId: clearLockedLib ? null : (lockedLibId ?? this.lockedLibId),
-      lockedLibName:
-          clearLockedLib ? null : (lockedLibName ?? this.lockedLibName),
+      lockedLibName: clearLockedLib
+          ? null
+          : (lockedLibName ?? this.lockedLibName),
     );
   }
 
@@ -510,6 +511,96 @@ class TraceIntService {
     return session;
   }
 
+  /// 取 Cookie 串中某枚的值（无则 null）。
+  static String? cookieValue(String cookie, String name) {
+    for (final String part in cookie.split(';')) {
+      final String trimmed = part.trim();
+      if (trimmed.startsWith('$name=')) {
+        return trimmed.substring(name.length + 1);
+      }
+    }
+    return null;
+  }
+
+  /// 续期探测：带现有 Cookie 访问预约网页与授权页，看服务器是否
+  /// 下发 exp 更晚的新 Authorization。只返回判定与（若续期成功）
+  /// 新 Cookie，绝不因探测覆盖现有凭证。手动保活时调用，避免
+  /// 周期性多打请求。
+  Future<List<({String label, String verdict, String? renewedCookie})>>
+  probeRenewal(String cookie) async {
+    final DateTime? expiryBefore = parseJwtExpiry(cookie);
+    final List<({String label, String verdict, String? renewedCookie})>
+    results = <({String label, String verdict, String? renewedCookie})>[];
+    final List<({String label, String url})> targets =
+        <({String label, String url})>[
+          (label: '预约网页', url: _returnUrl),
+          (
+            label: '授权页（无 code）',
+            url: '$_authUrlBase?r=${Uri.encodeComponent(_returnUrl)}&state=1',
+          ),
+        ];
+    for (final target in targets) {
+      try {
+        final Map<String, String> cookies = <String, String>{};
+        String currentUrl = target.url;
+        for (int hop = 0; hop < 4; hop++) {
+          final Response<dynamic> response = await _dio.get<dynamic>(
+            currentUrl,
+            options: Options(
+              followRedirects: false,
+              headers: <String, String>{
+                'User-Agent': _userAgent,
+                'Cookie': cookie,
+              },
+            ),
+          );
+          _collectSetCookies(response, cookies);
+          final int status = response.statusCode ?? 0;
+          final String? location = response.headers.value('location');
+          if (status >= 300 && status < 400 && location != null) {
+            currentUrl = Uri.parse(currentUrl).resolve(location).toString();
+            continue;
+          }
+          break;
+        }
+        final String? newAuth = cookies['Authorization'];
+        if (newAuth == null || newAuth.isEmpty) {
+          results.add((
+            label: target.label,
+            verdict: '未下发新 Authorization',
+            renewedCookie: null,
+          ));
+          continue;
+        }
+        final String renewed = _replaceCookieValue(
+          cookie,
+          'Authorization',
+          newAuth,
+        );
+        final DateTime? expiryAfter = parseJwtExpiry(renewed);
+        final bool extended =
+            expiryAfter != null &&
+            expiryBefore != null &&
+            expiryAfter.isAfter(expiryBefore);
+        results.add((
+          label: target.label,
+          verdict: extended
+              ? '已续期至 $expiryAfter'
+              : '下发了 Authorization 但 exp 未延后',
+          renewedCookie: extended ? renewed : null,
+        ));
+        if (extended) break;
+      } catch (e) {
+        results.add((
+          label: target.label,
+          verdict: '请求失败：$e',
+          renewedCookie: null,
+        ));
+      }
+    }
+    return results;
+  }
+
   void _collectSetCookies(
     Response<dynamic> response,
     Map<String, String> cookies,
@@ -609,12 +700,10 @@ class TraceIntService {
     final Object? first = errors.first;
     if (first is! Map) return;
     final Map<String, dynamic> error = Map<String, dynamic>.from(first);
-    final String msg =
-        (error['msg'] ?? error['message'] ?? '未知错误').toString();
+    final String msg = (error['msg'] ?? error['message'] ?? '未知错误').toString();
     final int? code = _asInt(error['code']);
     final Object? data = json['data'];
-    final bool userAuthNull =
-        data is Map && (data['userAuth'] == null);
+    final bool userAuthNull = data is Map && (data['userAuth'] == null);
     final bool authDenied =
         code == 40001 &&
         msg.toLowerCase().startsWith('access denied') &&
@@ -847,8 +936,8 @@ class TraceIntService {
       reservation: reservation,
       oftenSeats: oftenSeats,
       sToken: _asString(reserveMap['getSToken']),
-      userName: _asString(user['user_student_name']) ??
-          _asString(user['user_nick']),
+      userName:
+          _asString(user['user_student_name']) ?? _asString(user['user_nick']),
       studentNo: _asString(user['user_student_no']),
       schoolName: _asString(user['user_sch']),
       denyDeadline: _asString(deny['deny_deadline']),
@@ -932,7 +1021,6 @@ class TraceIntService {
     }
     throw const TraceIntException('取消预约失败，服务器未返回明确结果');
   }
-
 
   // ---------------------------------------------------------- 暂离/退座/签到/常用座位
   // 以下操作名与参数经 GraphQL 内省确认（ReserveMutationType /
@@ -1100,8 +1188,7 @@ class TraceIntService {
       );
       final String? msg = _findMessage(json);
       final Object? result = _reserveField(json, 'blueSign');
-      if ((_asBool(result) ?? false) ||
-          (msg != null && msg.contains('成功'))) {
+      if ((_asBool(result) ?? false) || (msg != null && msg.contains('成功'))) {
         return 'blueSign';
       }
       firstError = TraceIntException(msg ?? '蓝牙签到未成功');
@@ -1123,15 +1210,12 @@ class TraceIntService {
       );
       final String? msg = _findMessage(json);
       final Object? result = _reserveField(json, 'blueSignByApp');
-      if ((_asBool(result) ?? false) ||
-          (msg != null && msg.contains('成功'))) {
+      if ((_asBool(result) ?? false) || (msg != null && msg.contains('成功'))) {
         return 'blueSignByApp';
       }
       throw TraceIntException(msg ?? '蓝牙签到未成功');
     } catch (e) {
-      throw TraceIntException(
-        '蓝牙签到失败：$e（首次通道提示：$firstError）',
-      );
+      throw TraceIntException('蓝牙签到失败：$e（首次通道提示：$firstError）');
     }
   }
 
@@ -1210,9 +1294,8 @@ class TraceIntService {
       return decoded
           .whereType<Map<dynamic, dynamic>>()
           .map(
-            (Map<dynamic, dynamic> m) => TraceIntOftenSeat.fromJson(
-              Map<String, dynamic>.from(m),
-            ),
+            (Map<dynamic, dynamic> m) =>
+                TraceIntOftenSeat.fromJson(Map<String, dynamic>.from(m)),
           )
           .where((TraceIntOftenSeat s) => s.seatKey.isNotEmpty)
           .toList();

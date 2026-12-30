@@ -1,9 +1,11 @@
 /// 图书馆（我去图书馆）登录保活续期。
 ///
-/// 登录凭证约 2 小时过期。开启后（默认开），App 存活期间每隔约
-/// 5 分钟发一次轻量请求（查我的预约 index）；响应 Set-Cookie 若下发
-/// 新的 Authorization/SERVERID 就更新保存并刷新过期时间、重排过期
-/// 前 10 分钟提醒。服务器是否真的续期以设置页「上次保活」记录为准。
+/// 登录凭证约 2 小时过期。真机实测（2026-12-30）：周期请求只会让
+/// 服务器刷新 SERVERID，鉴权 JWT 不重发、exp 不延后，即保活不能
+/// 延长过期时间（与 IGoLibrary 只有到期提醒、无续期机制一致）。
+/// 保留周期请求跟随 SERVERID 并监测 exp 是否变化；手动「立即保活」
+/// 额外探测预约网页/授权页两条路径。过期靠提前 10 分钟提醒 +
+/// 快速重登（扫码复制链接、剪贴板自动识别）。
 ///
 /// 后台说明：现有工程无前台服务/WorkManager 周期任务，App 被系统
 /// 杀死后保活停止；回到前台时若距上次保活超过间隔会立即补一次。
@@ -94,18 +96,18 @@ class LibraryKeepAlive with WidgetsBindingObserver {
   }
 
   /// 执行一次保活。非 force 时，距上次保活不足间隔则跳过。
-  Future<void> ping({bool force = false}) async {
+  Future<void> ping({bool force = false, bool manual = false}) async {
     if (_running) return;
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     if (!(prefs.getBool(_enabledKey) ?? true)) return;
     final int intervalMin = prefs.getInt(_intervalKey) ?? 5;
     if (!force) {
       final String? lastAtRaw = prefs.getString(_lastAtKey);
-      final DateTime? lastAt =
-          lastAtRaw == null ? null : DateTime.tryParse(lastAtRaw);
+      final DateTime? lastAt = lastAtRaw == null
+          ? null
+          : DateTime.tryParse(lastAtRaw);
       if (lastAt != null &&
-          DateTime.now().difference(lastAt) <
-              Duration(minutes: intervalMin)) {
+          DateTime.now().difference(lastAt) < Duration(minutes: intervalMin)) {
         return;
       }
     }
@@ -123,32 +125,87 @@ class LibraryKeepAlive with WidgetsBindingObserver {
       );
       final DateTime now = DateTime.now();
       String result;
+      bool extended = false;
+      String currentCookie = session.cookie;
       if (updatedCookie != null && updatedCookie != session.cookie) {
-        final DateTime? expiryAfter =
-            TraceIntService.parseJwtExpiry(updatedCookie!);
-        final LibrarySession updated = session.copyWith(
-          cookie: updatedCookie,
-          expiresAt: expiryAfter ?? session.expiresAt,
+        final DateTime? expiryAfter = TraceIntService.parseJwtExpiry(
+          updatedCookie!,
         );
-        await _service.saveSession(updated);
+        final bool jwtChanged =
+            TraceIntService.cookieValue(updatedCookie!, 'Authorization') !=
+            TraceIntService.cookieValue(session.cookie, 'Authorization');
+        final bool serverIdChanged =
+            TraceIntService.cookieValue(updatedCookie!, 'SERVERID') !=
+            TraceIntService.cookieValue(session.cookie, 'SERVERID');
+        currentCookie = updatedCookie!;
+        await _service.saveSession(
+          session.copyWith(
+            cookie: updatedCookie,
+            expiresAt: expiryAfter ?? session.expiresAt,
+          ),
+        );
         if (expiryAfter != null &&
             expiryBefore != null &&
             expiryAfter.isAfter(expiryBefore)) {
+          extended = true;
+          result = '凭证已续期：过期时间 ${_fmt(expiryBefore)} → ${_fmt(expiryAfter)}';
+        } else if (!jwtChanged && serverIdChanged) {
           result =
-              '凭证已续期：过期时间 ${_fmt(expiryBefore)} → ${_fmt(expiryAfter)}';
+              '仅 SERVERID 被刷新，鉴权 JWT 未重发，'
+              '过期时间未延后（仍为 ${expiryBefore == null ? '未知' : _fmt(expiryBefore)}）';
+        } else if (jwtChanged) {
+          result =
+              'JWT 已重发但 exp 未延后'
+              '（仍为 ${expiryAfter == null ? '未知' : _fmt(expiryAfter)}）';
+        } else {
+          result =
+              'Cookie 有变化，过期时间未延后'
+              '（仍为 ${expiryBefore == null ? '未知' : _fmt(expiryBefore)}）';
+        }
+      } else {
+        result =
+            '请求成功，服务器未下发新凭证，过期时间未延后'
+            '（${expiryBefore == null ? '未知' : _fmt(expiryBefore)}）';
+      }
+      // 手动保活且未续期：再探测预约网页/授权页两条路径。
+      if (manual && !extended) {
+        final probes = await _service.probeRenewal(currentCookie);
+        for (final probe in probes) {
+          result += '\n· ${probe.label}：${probe.verdict}';
+          if (probe.renewedCookie != null) {
+            extended = true;
+            final DateTime? expiryAfter = TraceIntService.parseJwtExpiry(
+              probe.renewedCookie!,
+            );
+            final LibrarySession? latest = await _service.loadSession();
+            if (latest != null) {
+              await _service.saveSession(
+                latest.copyWith(
+                  cookie: probe.renewedCookie,
+                  expiresAt: expiryAfter ?? latest.expiresAt,
+                ),
+              );
+            }
+          }
+        }
+        if (!extended) {
+          result +=
+              '\n结论：服务器 JWT 过期时间固定，保活不能续期，'
+              '到期前请重新扫码登录。';
+        }
+      }
+      if (extended) {
+        final LibrarySession? latest = await _service.loadSession();
+        final DateTime? expiryAfter = latest?.expiresAt;
+        if (expiryAfter != null) {
           try {
-            await NotificationService()
-                .scheduleLibraryCookieExpiryReminder(expiryAfter);
+            await NotificationService().scheduleLibraryCookieExpiryReminder(
+              expiryAfter,
+            );
           } catch (_) {
             // 提醒重排失败不影响保活本身。
           }
-        } else {
-          result = '服务器刷新了 Cookie，过期时间未延后'
-              '（仍为 ${expiryAfter == null ? '未知' : _fmt(expiryAfter)}）';
         }
-      } else {
-        result = '请求成功，服务器未下发新凭证，过期时间未延后'
-            '（${expiryBefore == null ? '未知' : _fmt(expiryBefore)}）';
       }
       await prefs.setString(_lastAtKey, now.toIso8601String());
       await prefs.setString(_lastResultKey, result);

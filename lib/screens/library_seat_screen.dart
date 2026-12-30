@@ -2274,7 +2274,7 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '登录保活续期',
+                    '登录保活（不能续期）',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
@@ -2291,9 +2291,10 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
               ],
             ),
             Text(
-              '登录凭证约 2 小时过期。开启后 App 存活期间每隔一段时间发一次'
-              '轻量请求，服务器下发新凭证就自动续期；App 被系统杀死后保活停止，'
-              '过期前 10 分钟仍会提醒，点提醒直达本页快速重登。',
+              '登录凭证约 2 小时过期。真机实测服务器只刷新 SERVERID、'
+              '不重发鉴权 JWT，保活不能延长过期时间；周期请求只跟随 '
+              'SERVERID 并监测变化。过期前 10 分钟会提醒，点提醒直达'
+              '本页，扫码复制链接回来即可快速重登。',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
@@ -2321,6 +2322,15 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
             ),
             const SizedBox(height: 12),
             Text(
+              _session == null
+                  ? '凭证状态：尚未登录'
+                  : '凭证状态：${_expiryText(_session!)}',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
               _keepAliveLastAt == null
                   ? '上次保活：暂无记录（登录后等待一个间隔，或点下方按钮立即试一次）'
                   : '上次保活：${_formatDateTime(_keepAliveLastAt!)}'
@@ -2333,12 +2343,12 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
             OutlinedButton.icon(
               onPressed: _keepAliveEnabled
                   ? () async {
-                      await LibraryKeepAlive.instance.ping(force: true);
+                      await LibraryKeepAlive.instance.ping(force: true, manual: true);
                       await _loadSession();
                     }
                   : null,
               icon: const Icon(Icons.refresh),
-              label: const Text('立即保活一次'),
+              label: const Text('立即保活一次（含续期探测）'),
             ),
           ],
         ),
