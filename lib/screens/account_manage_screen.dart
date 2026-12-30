@@ -531,13 +531,22 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
       builder: (context) => _AccountFormSheet(
         title: '添加账号',
         onSave: (username, password, displayName, xuexitong) async {
+          // 学习通模式下添加教务账号：直接设为活跃并退出学习通模式，
+          // 保存即生效，不依赖学习通开关状态
+          final bool skipMode = await AuthStorage.getSkipJwxtLogin();
+          final bool hasJwxt = username.isNotEmpty && password.isNotEmpty;
           await _accountManager.addAccount(
             username: username,
             password: password,
             displayName: displayName,
             xuexitong: xuexitong,
-            setAsActive: false,
+            setAsActive: skipMode && hasJwxt,
           );
+          if (skipMode && hasJwxt) {
+            await AuthStorage.setSkipJwxtLogin(false);
+            if (mounted) widget.onAccountSwitch?.call();
+            return;
+          }
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -569,12 +578,26 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
             password: password,
             displayName: displayName,
             xuexitong: xuexitong,
+            // 开关关闭时明确清除学习通配置；开启时保留/更新，
+            // 教务账号保存不依赖学习通开关状态
+            clearXuexitong: xuexitong == null,
           );
           await _accountManager.updateAccount(updated);
 
-          // 如果本地用户添加了教务系统账号,清除跳过登录标志
-          if (isLocalUser && hasJwxtCredentials) {
+          // 当前活跃账号填了教务账号：立即退出学习通模式并
+          // 自动重新登录刷新课表成绩，保存即生效
+          if (account.isActive && hasJwxtCredentials) {
             await AuthStorage.setSkipJwxtLogin(false);
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('账号更新成功,正在登录教务系统'),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+              widget.onAccountSwitch?.call();
+            }
+            return;
           }
 
           if (mounted) {
@@ -588,45 +611,12 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
                 behavior: SnackBarBehavior.floating,
               ),
             );
-
-            // 如果修改的是当前活跃账号且添加了教务系统账号,提示用户重新登录
-            if (account.isActive && isLocalUser && hasJwxtCredentials) {
-              _showReloginPrompt();
-            }
           }
         },
       ),
     );
   }
 
-  /// 提示用户重新登录
-  void _showReloginPrompt() {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        icon: Icon(Icons.info_outline, color: colorScheme.primary, size: 32),
-        title: const Text('需要重新登录'),
-        content: const Text('您已添加教务系统账号,需要重新登录以启用完整功能。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('稍后'),
-          ),
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(context); // 关闭对话框
-              if (widget.onAccountSwitch != null) {
-                widget.onAccountSwitch!(); // 触发重新登录
-              }
-            },
-            child: const Text('立即登录'),
-          ),
-        ],
-      ),
-    );
-  }
 
   void _showXuexitongDialog(Account account) {
     showModalBottomSheet(
