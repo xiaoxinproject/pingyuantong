@@ -32,6 +32,7 @@ class LibraryKeepAlive with WidgetsBindingObserver {
   final TraceIntService _service = TraceIntService();
   Timer? _timer;
   bool _running = false;
+  DateTime? _runningSince;
   bool _started = false;
 
   /// 设置页展示用：上次保活时间与结果文案。
@@ -96,10 +97,32 @@ class LibraryKeepAlive with WidgetsBindingObserver {
   }
 
   /// 执行一次保活。非 force 时，距上次保活不足间隔则跳过。
-  Future<void> ping({bool force = false, bool manual = false}) async {
-    if (_running) return;
+  /// 返回结果文案（手动点击时 UI 直接展示）；任何提前返回都给出
+  /// 明确原因并记录，不再静默无反馈。手动保活不受保活开关限制。
+  Future<String> ping({bool force = false, bool manual = false}) async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    if (!(prefs.getBool(_enabledKey) ?? true)) return;
+    Future<String> finish(String result, {bool record = true}) async {
+      if (record) {
+        await prefs.setString(_lastAtKey, DateTime.now().toIso8601String());
+        await prefs.setString(_lastResultKey, result);
+      }
+      return result;
+    }
+
+    if (_running) {
+      final DateTime? since = _runningSince;
+      if (since != null &&
+          DateTime.now().difference(since) > const Duration(seconds: 90)) {
+        // 上一次疑似挂死，复位后继续本次。
+        _running = false;
+        _runningSince = null;
+      } else {
+        return finish('已有一次保活正在执行，请稍候再点', record: manual);
+      }
+    }
+    if (!manual && !(prefs.getBool(_enabledKey) ?? true)) {
+      return '保活开关已关闭';
+    }
     final int intervalMin = prefs.getInt(_intervalKey) ?? 5;
     if (!force) {
       final String? lastAtRaw = prefs.getString(_lastAtKey);
@@ -108,22 +131,29 @@ class LibraryKeepAlive with WidgetsBindingObserver {
           : DateTime.tryParse(lastAtRaw);
       if (lastAt != null &&
           DateTime.now().difference(lastAt) < Duration(minutes: intervalMin)) {
-        return;
+        return '距上次保活不足 $intervalMin 分钟，已跳过';
       }
     }
     final LibrarySession? session = await _service.loadSession();
-    if (session == null || session.isExpired) return;
+    if (session == null) {
+      return finish('尚未登录图书馆，无法保活，请先扫码登录', record: manual);
+    }
+    if (session.isExpired) {
+      return finish('登录凭证已过期，无法保活，请重新扫码登录', record: manual);
+    }
 
     _running = true;
+    _runningSince = DateTime.now();
     final DateTime? expiryBefore =
         session.expiresAt ?? TraceIntService.parseJwtExpiry(session.cookie);
     String? updatedCookie;
     try {
-      await _service.fetchIndex(
-        session.cookie,
-        onCookieUpdated: (String newCookie) => updatedCookie = newCookie,
-      );
-      final DateTime now = DateTime.now();
+      await _service
+          .fetchIndex(
+            session.cookie,
+            onCookieUpdated: (String newCookie) => updatedCookie = newCookie,
+          )
+          .timeout(const Duration(seconds: 20));
       String result;
       bool extended = false;
       String currentCookie = session.cookie;
@@ -169,24 +199,30 @@ class LibraryKeepAlive with WidgetsBindingObserver {
       }
       // 手动保活且未续期：再探测预约网页/授权页两条路径。
       if (manual && !extended) {
-        final probes = await _service.probeRenewal(currentCookie);
-        for (final probe in probes) {
-          result += '\n· ${probe.label}：${probe.verdict}';
-          if (probe.renewedCookie != null) {
-            extended = true;
-            final DateTime? expiryAfter = TraceIntService.parseJwtExpiry(
-              probe.renewedCookie!,
-            );
-            final LibrarySession? latest = await _service.loadSession();
-            if (latest != null) {
-              await _service.saveSession(
-                latest.copyWith(
-                  cookie: probe.renewedCookie,
-                  expiresAt: expiryAfter ?? latest.expiresAt,
-                ),
+        try {
+          final probes = await _service
+              .probeRenewal(currentCookie)
+              .timeout(const Duration(seconds: 30));
+          for (final probe in probes) {
+            result += '\n· ${probe.label}：${probe.verdict}';
+            if (probe.renewedCookie != null) {
+              extended = true;
+              final DateTime? expiryAfter = TraceIntService.parseJwtExpiry(
+                probe.renewedCookie!,
               );
+              final LibrarySession? latest = await _service.loadSession();
+              if (latest != null) {
+                await _service.saveSession(
+                  latest.copyWith(
+                    cookie: probe.renewedCookie,
+                    expiresAt: expiryAfter ?? latest.expiresAt,
+                  ),
+                );
+              }
             }
           }
+        } catch (e) {
+          result += '\n· 续期探测失败：$e';
         }
         if (!extended) {
           result +=
@@ -207,13 +243,12 @@ class LibraryKeepAlive with WidgetsBindingObserver {
           }
         }
       }
-      await prefs.setString(_lastAtKey, now.toIso8601String());
-      await prefs.setString(_lastResultKey, result);
+      return await finish(result);
     } catch (e) {
-      await prefs.setString(_lastAtKey, DateTime.now().toIso8601String());
-      await prefs.setString(_lastResultKey, '保活请求失败：$e');
+      return await finish('保活请求失败：$e');
     } finally {
       _running = false;
+      _runningSince = null;
     }
   }
 

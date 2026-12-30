@@ -1933,6 +1933,7 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
   int _keepAliveInterval = 5;
   DateTime? _keepAliveLastAt;
   String? _keepAliveResult;
+  bool _keepAliveBusy = false;
 
   @override
   void initState() {
@@ -2341,14 +2342,39 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(
-              onPressed: _keepAliveEnabled
-                  ? () async {
-                      await LibraryKeepAlive.instance.ping(force: true, manual: true);
+              onPressed: _keepAliveBusy
+                  ? null
+                  : () async {
+                      setState(() => _keepAliveBusy = true);
+                      String result;
+                      try {
+                        result = await LibraryKeepAlive.instance.ping(
+                          force: true,
+                          manual: true,
+                        );
+                      } catch (e) {
+                        result = '保活失败：$e';
+                      }
                       await _loadSession();
-                    }
-                  : null,
-              icon: const Icon(Icons.refresh),
-              label: const Text('立即保活一次（含续期探测）'),
+                      if (!mounted) return;
+                      setState(() => _keepAliveBusy = false);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(result.split('\n').first),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
+              icon: _keepAliveBusy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh),
+              label: Text(
+                _keepAliveBusy ? '保活中…' : '立即保活一次（含续期探测）',
+              ),
             ),
           ],
         ),
