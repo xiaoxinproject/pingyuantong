@@ -59,6 +59,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
   List<YdxyAppEntry> _apps = const [];
   List<YdxyAppEntry> _modules = const [];
   int? _libraryNum;
+  String? _oneCardBalance;
 
   /// 应用中心搜索词（allList 全量 164 条，靠搜索快速定位）。
   String _appQuery = '';
@@ -174,6 +175,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       _apps = const [];
       _modules = const [];
       _libraryNum = null;
+      _oneCardBalance = null;
     });
   }
 
@@ -186,6 +188,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       _loadApps(session),
       _loadModules(session),
       _loadLibraryNum(session),
+      _loadOneCardBalance(session),
     ]);
     if (!mounted) return;
     // 只有应用中心（allList）判定会话失效、或老会话缺登录原文时
@@ -307,6 +310,19 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     );
     if (!mounted || !result.ok) return;
     setState(() => _libraryNum = YdxyService.extractNumber(result.data));
+  }
+
+  Future<void> _loadOneCardBalance(YdxySession session) async {
+    final result = await _service.callEncrypted(
+      session,
+      '/api/my/getOneCardBalance',
+      method: 'POST',
+      bodyJson: const {},
+    );
+    if (!mounted || !result.ok) return;
+    setState(
+      () => _oneCardBalance = YdxyService.extractBalance(result.data),
+    );
   }
 
   /// 整页「登录已失效」横幅只看应用中心：allList 是本页主接口，
@@ -598,7 +614,9 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
     for (final entry in visible) {
       groups.putIfAbsent(entry.group, () => []).add(entry);
     }
-    final linkCount = entries.where((entry) => entry.hasWebUrl).length;
+    final linkCount = entries
+        .where((entry) => _service.openTarget(entry, _session) != null)
+        .length;
     return _sectionCard(
       theme,
       title: '$title（${entries.length}）',
@@ -704,7 +722,8 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall,
           ),
-          if (entry.isIntranet || !entry.hasWebUrl)
+          if (entry.isIntranet ||
+              _service.openTarget(entry, _session) == null)
             Text(
               entry.isIntranet ? '内网限定' : '无链接',
               maxLines: 1,
@@ -738,7 +757,9 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
   }
 
   void _openApp(YdxyAppEntry entry) {
-    if (!entry.hasWebUrl) {
+    final session = _session;
+    final target = _service.openTarget(entry, session);
+    if (target == null) {
       // 没识别出网页链接：直接展示该条目全部字段键值，方便
       // 截图反馈链接/打开方式到底在哪个字段（长按同效）。
       Navigator.push(
@@ -756,17 +777,26 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       );
       return;
     }
-    final session = _session;
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => _YdxyWebScreen(
           title: entry.name,
           entry: entry,
-          // H5 入口拼加密 user_parm（意见通 JS 证实的机制）
-          url: session == null
-              ? entry.url
-              : _service.h5UrlWithUserParm(entry.url, session),
+          url: target.url,
+          kind: target.kind,
+          // CAS 跳转需带 ydxy 鉴权头/cookie（HAR 实测原生行为）
+          headers: target.needsAuthHeaders && session != null
+              ? _service.webAuthHeaders(session)
+              : const {},
+          cookieValues: target.needsAuthHeaders && session != null
+              ? {
+                  'accessToken': _service.webAuthHeaders(
+                    session,
+                  )['access-token']!,
+                  'uniqueCode': session.onlyCode,
+                }
+              : const {},
         ),
       ),
     );
@@ -782,6 +812,7 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       ('年级', session.grade),
       ('学校', session.schoolName),
       if (_libraryNum != null) ('图书馆借阅', '$_libraryNum 本'),
+      if (_oneCardBalance != null) ('一卡通余额', '$_oneCardBalance 元'),
     ].where((row) => row.$2.isNotEmpty).toList();
 
     return Card(
@@ -1015,7 +1046,24 @@ class _YdxyWebScreen extends StatefulWidget {
   final String url;
   final YdxyAppEntry? entry;
 
-  const _YdxyWebScreen({required this.title, required this.url, this.entry});
+  /// 打开方式分类（CAS单点登录/H5·CAS跳板/直开），错误页标注。
+  final String kind;
+
+  /// CAS 跳转初始请求需带的 ydxy 鉴权头（HAR 实测）。
+  final Map<String, String> headers;
+
+  /// 注入 ybg 域名的 cookie（accessToken/uniqueCode，HAR 实测
+  /// 原生 WebView 同样携带），重定向后仍可被服务器读取。
+  final Map<String, String> cookieValues;
+
+  const _YdxyWebScreen({
+    required this.title,
+    required this.url,
+    this.entry,
+    this.kind = '',
+    this.headers = const {},
+    this.cookieValues = const {},
+  });
 
   @override
   State<_YdxyWebScreen> createState() => _YdxyWebScreenState();
@@ -1063,7 +1111,16 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
             child: Stack(
               children: [
                 InAppWebView(
-              initialUrlRequest: URLRequest(url: WebUri(widget.url)),
+                  // 需注入 cookie 时延迟到 onWebViewCreated 先写
+                  // cookie 再加载，避免首请求缺 cookie 被 CAS 拒绝
+                  initialUrlRequest: widget.cookieValues.isEmpty
+                      ? URLRequest(
+                          url: WebUri(widget.url),
+                          headers: widget.headers.isEmpty
+                              ? null
+                              : widget.headers,
+                        )
+                      : null,
               initialSettings: InAppWebViewSettings(
                 userAgent:
                     'Mozilla/5.0 (Linux; Android 13; Mobile) '
@@ -1076,7 +1133,29 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
                 useWideViewPort: true,
                 loadWithOverviewMode: true,
               ),
-                  onWebViewCreated: (controller) => _controller = controller,
+                  onWebViewCreated: (controller) async {
+                    _controller = controller;
+                    if (widget.cookieValues.isNotEmpty) {
+                      final cookieManager = CookieManager.instance();
+                      for (final cookie in widget.cookieValues.entries) {
+                        await cookieManager.setCookie(
+                          url: WebUri('http://ybg.pxc.jx.cn:8080/'),
+                          name: cookie.key,
+                          value: cookie.value,
+                          domain: 'ybg.pxc.jx.cn',
+                          path: '/',
+                        );
+                      }
+                      await controller.loadUrl(
+                        urlRequest: URLRequest(
+                          url: WebUri(widget.url),
+                          headers: widget.headers.isEmpty
+                              ? null
+                              : widget.headers,
+                        ),
+                      );
+                    }
+                  },
                   onLoadStart: (_, _) {
                     if (mounted) {
                       setState(() {
@@ -1126,7 +1205,7 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
                             ),
                             const SizedBox(height: 16),
                             SelectableText(
-                              '$_loadError\n地址：$_displayUrl'
+                              '$_loadError\n打开方式：${widget.kind}\n地址：$_displayUrl'
                               '${(widget.entry?.isIntranet ?? false) ? '\n内网限定，校外可能打不开' : ''}',
                               textAlign: TextAlign.center,
                             ),

@@ -221,6 +221,16 @@ class YdxyAppEntry {
   bool get isIntranet => name.contains('内网');
 }
 
+/// 应用条目打开目标：最终 WebView URL + 是否需带 ydxy 鉴权
+/// 头/cookie + 打开方式分类（供 UI 标注与排查）。
+class YdxyOpenTarget {
+  final String url;
+  final bool needsAuthHeaders;
+  final String kind;
+
+  const YdxyOpenTarget(this.url, {this.needsAuthHeaders = false, this.kind = ''});
+}
+
 /// 统一待办条目（灵活解析）。
 class YdxyTodoEntry {
   final String title;
@@ -583,6 +593,131 @@ class YdxyService {
       Uint8List.fromList(utf8.encode('VlMmI3NDAtNTZjMi')),
     );
     return '$url?${Uri.encodeComponent(cipher)}';
+  }
+
+  /// WebView 打开 CAS 跳转时需带的鉴权头。HAR 实测（2026-12-30）：
+  /// 原生打开应用先请求
+  /// /thirdpart_ydxy/cas/index?yyid=SERVICE_CENTER_001&client=1
+  /// &lightUrl=<目标>，带 access-token/unique-code 头与
+  /// accessToken/uniqueCode cookie；服务器随后 302 到 CAS
+  /// ssoVilidate（code/encrycode/appid 由服务器下发）→
+  /// login?service=<目标> → 目标系统（带 ticket），全程
+  /// WebView 内完成，CASTGC 等 cookie 由 WebView 保持。
+  Map<String, String> webAuthHeaders(YdxySession session) => {
+    'access-token': _authHeaders(
+      session,
+      includeUserAuthType: false,
+    )['Access-Token']!,
+    'unique-code': session.onlyCode,
+  };
+
+  String _casIndexUrl(String lightUrl) =>
+      '$_host/thirdpart_ydxy/cas/index?yyid=SERVICE_CENTER_001'
+      '&client=1&lightUrl=${Uri.encodeComponent(lightUrl)}';
+
+  /// 已知应用的打开目标（HAR 实测映射，lightUrl 为目标系统
+  /// 地址；H5 类目标为 springboard 跳板，yyid 为其应用标识）。
+  static const Map<String, String> _knownLightUrls = {
+    '维修申报': '$_host/thirdpart_ydxy/sso/cas/springboard?yyid=hqwx_front',
+    '意见通': '$_host/thirdpart_ydxy/sso/cas/springboard?yyid=push_to_talk',
+    '智慧学工': 'https://zhxg.pxc.jx.cn/ydxg/',
+    '移动迎新': 'https://zhxg.pxc.jx.cn/ydyx/',
+    '事务中心': 'https://swzx.pxc.jx.cn/ydswzx/',
+    '心理健康平台': 'https://xlzx.pxc.jx.cn:8000/xlogin',
+    '教务系统': 'https://jw.pxu.edu.cn/admin/caslogin'
+        '?url=%2Fadmin%2Fsystem%2Fqywx%2Fnewlist',
+    '新教务系统': 'https://jw.pxu.edu.cn/admin/caslogin'
+        '?url=%2Fadmin%2Fsystem%2Fqywx%2Fnewlist',
+    // 一卡通（完美校园）：lightUrl 是 CAS 登录页，service 指向
+    // 完美校园 hub 跳板，之后由服务器流程下发 ticket/code
+    // 完成 authorize/bootcallback，客户端不构造任何票据。
+    '一卡通': 'https://cas.pxc.jx.cn/lyuapServer/login'
+        '?service=https%3A%2F%2Fhub.17wanxiao.com%2Fbsacs%2Flight.action'
+        '%3Fflag%3Dcassso30_pxxyxbk&ecardFunc=index',
+  };
+
+  /// 解析条目打开方式：
+  /// 1. 已知应用走 HAR 实测 lightUrl + cas/index SSO 跳转；
+  /// 2. 未知条目链接在学校域名（pxc.jx.cn/pxu.edu.cn）同样
+  ///    包装 cas/index 走 SSO；
+  /// 3. h5_separation 未知应用先试 springboard 跳板
+  ///    （yyid 取路径段，意见通实测与路径段一致；维修申报
+  ///    路径段与 yyid 不一致，已在已知映射里）；
+  /// 4. 校外链接直开；无链接返回 null，UI 展示全部字段。
+  YdxyOpenTarget? openTarget(YdxyAppEntry entry, YdxySession? session) {
+    final known = _knownLightUrls[entry.name.trim()];
+    if (known != null) {
+      return YdxyOpenTarget(
+        _casIndexUrl(known),
+        needsAuthHeaders: true,
+        kind: known.contains('springboard') ? 'H5·CAS跳板' : 'CAS单点登录',
+      );
+    }
+    if (!entry.hasWebUrl) return null;
+    final uri = Uri.tryParse(entry.url);
+    final host = uri?.host ?? '';
+    if (entry.url.contains('/h5_separation/')) {
+      final segment = uri!.pathSegments.length > 1
+          ? uri.pathSegments[1]
+          : '';
+      if (segment.isNotEmpty) {
+        return YdxyOpenTarget(
+          _casIndexUrl(
+            '$_host/thirdpart_ydxy/sso/cas/springboard?yyid=$segment',
+          ),
+          needsAuthHeaders: true,
+          kind: 'H5·CAS跳板(推测yyid)',
+        );
+      }
+      return YdxyOpenTarget(
+        session == null ? entry.url : h5UrlWithUserParm(entry.url, session),
+        kind: 'H5直开',
+      );
+    }
+    if (host.endsWith('pxc.jx.cn') || host.endsWith('pxu.edu.cn')) {
+      return YdxyOpenTarget(
+        _casIndexUrl(entry.url),
+        needsAuthHeaders: true,
+        kind: 'CAS单点登录(通用)',
+      );
+    }
+    return YdxyOpenTarget(entry.url, kind: '校外链接直开');
+  }
+
+  /// 一卡通余额提取：优先 balance/ye 等字段，返回展示字符串。
+  static String? extractBalance(dynamic data) {
+    String? search(dynamic node, int depth) {
+      if (depth > 5 || node == null) return null;
+      if (node is Map) {
+        for (final key in [
+          'balance',
+          'cardBalance',
+          'ye',
+          'money',
+          'amount',
+          'value',
+        ]) {
+          final value = node[key];
+          if (value is num) return value.toStringAsFixed(2);
+          if (value is String && double.tryParse(value.trim()) != null) {
+            return double.parse(value.trim()).toStringAsFixed(2);
+          }
+        }
+        for (final value in node.values) {
+          final found = search(value, depth + 1);
+          if (found != null) return found;
+        }
+      }
+      if (node is List) {
+        for (final value in node) {
+          final found = search(value, depth + 1);
+          if (found != null) return found;
+        }
+      }
+      return null;
+    }
+
+    return search(data, 0);
   }
 
   /// 值是否像网页链接。allList 链接字段未实测确认，放宽识别：
