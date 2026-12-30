@@ -1019,7 +1019,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: colorScheme.errorContainer.withValues(alpha: 0.3),
+                color: colorScheme.errorContainer.withValues(alpha: 0.55),
                 shape: BoxShape.circle,
               ),
               child: Icon(
@@ -1486,7 +1486,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                 return Container(
                   height: _sectionHeight,
                   decoration: BoxDecoration(
-                    color: colorScheme.surface.withValues(alpha: 0.3),
+                    color: colorScheme.surface.withValues(alpha: 0.8),
                     border: Border(
                       bottom: index < _totalSections - 1
                           ? BorderSide(

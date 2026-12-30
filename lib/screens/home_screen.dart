@@ -11,6 +11,7 @@ import '../models/models.dart';
 import '../services/services.dart';
 import 'account_manage_screen.dart';
 import 'lexiaotong_screen.dart';
+import 'wanxiao_water_screen.dart';
 import 'library_seat_screen.dart';
 import 'schedule_screen.dart' show CourseColors;
 import 'update_dialog.dart';
@@ -850,7 +851,11 @@ class _HomeScreenState extends State<HomeScreen>
                           const LibraryHomeCard(),
                           const SizedBox(height: 14),
 
-                          // 乐校通热水卡片（紧挨图书馆选座下方）
+                          // 宿舍水电卡片（图书馆选座与乐校通热水之间）
+                          const WanxiaoWaterHomeCard(),
+                          const SizedBox(height: 14),
+
+                          // 乐校通热水卡片
                           const LexiaotongHomeCard(),
                           const SizedBox(height: 14),
 
@@ -1243,7 +1248,6 @@ class _HomeScreenState extends State<HomeScreen>
       return Card(
         elevation: 0,
         color: colorScheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
           onTap: () => _showCitySelector(),
@@ -1301,8 +1305,7 @@ class _HomeScreenState extends State<HomeScreen>
     if (_isLoadingWeather) {
       return Card(
         elevation: 0,
-        color: colorScheme.primaryContainer.withValues(alpha: 0.3),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        color: colorScheme.primaryContainer.withValues(alpha: 0.55),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(
@@ -1334,8 +1337,7 @@ class _HomeScreenState extends State<HomeScreen>
     if (weather == null) {
       return Card(
         elevation: 0,
-        color: colorScheme.errorContainer.withValues(alpha: 0.3),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        color: colorScheme.errorContainer.withValues(alpha: 0.55),
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
           onTap: () =>
@@ -1375,7 +1377,6 @@ class _HomeScreenState extends State<HomeScreen>
 
     return Card(
       elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => _showWeatherDetail(weather), // 点击显示详情
@@ -2037,7 +2038,6 @@ class _HomeScreenState extends State<HomeScreen>
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Column(
@@ -2072,9 +2072,6 @@ class _HomeScreenState extends State<HomeScreen>
           return Card(
             elevation: 0,
             color: colorScheme.surfaceContainerLow,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
-            ),
             child: Padding(
               padding: const EdgeInsets.all(32),
               child: Column(
@@ -2146,9 +2143,6 @@ class _HomeScreenState extends State<HomeScreen>
           return Card(
             elevation: 0,
             color: colorScheme.errorContainer.withValues(alpha: 0.5),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
-            ),
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Column(
@@ -2221,7 +2215,6 @@ class _HomeScreenState extends State<HomeScreen>
       return Card(
         elevation: 0,
         color: colorScheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Column(
@@ -2292,7 +2285,6 @@ class _HomeScreenState extends State<HomeScreen>
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Column(
@@ -2984,7 +2976,6 @@ class _HomeScreenState extends State<HomeScreen>
       return Card(
         elevation: 0,
         color: colorScheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(
@@ -3015,7 +3006,6 @@ class _HomeScreenState extends State<HomeScreen>
       return Card(
         elevation: 0,
         color: colorScheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: _openAccountManageScreen,
@@ -3075,7 +3065,6 @@ class _HomeScreenState extends State<HomeScreen>
       return Card(
         elevation: 0,
         color: colorScheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: _openXxtWorkScreen,
@@ -3306,7 +3295,7 @@ class _HomeScreenState extends State<HomeScreen>
   ) {
     final isUrgent = work.isUrgent;
     final cardColor = isUrgent
-        ? colorScheme.errorContainer.withValues(alpha: 0.3)
+        ? colorScheme.errorContainer.withValues(alpha: 0.55)
         : colorScheme.surfaceContainerLow;
     final accentColor = isUrgent ? colorScheme.error : const Color(0xFFFF9800);
 
@@ -3460,7 +3449,7 @@ class _HomeScreenState extends State<HomeScreen>
     return Card(
       elevation: 0,
       color: isUrgent
-          ? colorScheme.errorContainer.withValues(alpha: 0.3)
+          ? colorScheme.errorContainer.withValues(alpha: 0.55)
           : colorScheme.surfaceContainerLow,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
@@ -3571,7 +3560,7 @@ class _HomeScreenState extends State<HomeScreen>
     // 根据紧急程度选择颜色
     final isUrgent = work.isUrgent;
     final cardColor = isUrgent
-        ? colorScheme.errorContainer.withValues(alpha: 0.3)
+        ? colorScheme.errorContainer.withValues(alpha: 0.55)
         : colorScheme.surfaceContainerLow;
     final accentColor = isUrgent ? colorScheme.error : const Color(0xFFFF9800);
 

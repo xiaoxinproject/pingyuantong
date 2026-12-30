@@ -65,8 +65,9 @@ class _LexiaotongHomeCardState extends State<LexiaotongHomeCard> {
     });
     if (!config.isLoggedIn || !config.hasDevice) return;
     try {
-      final LexiaotongMachine? machine =
-          await _service.refreshMachineStatus(config);
+      final LexiaotongMachine? machine = await _service.refreshMachineStatus(
+        config,
+      );
       if (!mounted) return;
       setState(() {
         _statusText = machine?.statusText;
@@ -85,8 +86,7 @@ class _LexiaotongHomeCardState extends State<LexiaotongHomeCard> {
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (BuildContext context) =>
-              const LexiaotongAccountScreen(),
+          builder: (BuildContext context) => const LexiaotongAccountScreen(),
         ),
       );
     } else {
@@ -127,7 +127,6 @@ class _LexiaotongHomeCardState extends State<LexiaotongHomeCard> {
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ListTile(
         leading: Icon(Icons.water_drop_outlined, color: colorScheme.primary),
         title: const Text('乐校通热水'),
@@ -203,8 +202,10 @@ class _LoginPanelState extends State<_LoginPanel> {
       _error = null;
     });
     try {
-      final Uint8List image =
-          await widget.service.fetchCaptcha(widget.config, mobile);
+      final Uint8List image = await widget.service.fetchCaptcha(
+        widget.config,
+        mobile,
+      );
       if (!mounted) return;
       setState(() {
         _captchaImage = image;
@@ -399,9 +400,9 @@ class _LexiaotongAccountScreenState extends State<LexiaotongAccountScreen> {
                   config: config,
                   onLoggedIn: () {
                     setState(() {});
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('乐校通登录成功')),
-                    );
+                    ScaffoldMessenger.of(
+                      context,
+                    ).showSnackBar(const SnackBar(content: Text('乐校通登录成功')));
                   },
                 ),
               ],
@@ -466,8 +467,9 @@ class _LexiaotongScreenState extends State<LexiaotongScreen>
       return;
     }
     try {
-      final LexiaotongMachine? machine =
-          await _service.refreshMachineStatus(config);
+      final LexiaotongMachine? machine = await _service.refreshMachineStatus(
+        config,
+      );
       String? valveStatus;
       if (config.communicationVal.isNotEmpty) {
         valveStatus = await _service.fetchValveStatus(config);
@@ -666,8 +668,8 @@ class _LexiaotongScreenState extends State<LexiaotongScreen>
     final String bleMacTail = config.bleMac.isEmpty
         ? '未绑定'
         : config.bleMac
-            .replaceAll(':', '')
-            .substring(config.bleMac.replaceAll(':', '').length - 4);
+              .replaceAll(':', '')
+              .substring(config.bleMac.replaceAll(':', '').length - 4);
     showDialog<void>(
       context: context,
       builder: (BuildContext context) => AlertDialog(
@@ -748,9 +750,6 @@ class _LexiaotongScreenState extends State<LexiaotongScreen>
                   Card(
                     elevation: 0,
                     color: colorScheme.surfaceContainerLow,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
                     child: ListTile(
                       leading: Icon(
                         Icons.water_drop_outlined,
@@ -785,14 +784,8 @@ class _LexiaotongScreenState extends State<LexiaotongScreen>
                   const SizedBox(height: 16),
                   SegmentedButton<String>(
                     segments: const <ButtonSegment<String>>[
-                      ButtonSegment<String>(
-                        value: '',
-                        label: Text('自动判定'),
-                      ),
-                      ButtonSegment<String>(
-                        value: 'ble',
-                        label: Text('蓝牙开阀'),
-                      ),
+                      ButtonSegment<String>(value: '', label: Text('自动判定')),
+                      ButtonSegment<String>(value: 'ble', label: Text('蓝牙开阀')),
                       ButtonSegment<String>(
                         value: 'server',
                         label: Text('服务器开阀'),
@@ -894,8 +887,9 @@ class _SelectDeviceScreenState extends State<_SelectDeviceScreen> {
       _error = null;
     });
     try {
-      final List<LexiaotongSchool> schools =
-          await widget.service.fetchSchools(widget.config);
+      final List<LexiaotongSchool> schools = await widget.service.fetchSchools(
+        widget.config,
+      );
       if (!mounted) return;
       setState(() {
         _schools = schools;
@@ -931,15 +925,19 @@ class _SelectDeviceScreenState extends State<_SelectDeviceScreen> {
     try {
       String investorId = school.investorId;
       if (investorId.isEmpty) {
-        investorId =
-            await widget.service.fetchInvestorId(widget.config, school.schoolId);
+        investorId = await widget.service.fetchInvestorId(
+          widget.config,
+          school.schoolId,
+        );
       }
       widget.config.schoolId = school.schoolId;
       widget.config.schoolName = school.schoolName;
       widget.config.investorId = investorId;
       await widget.service.saveConfig(widget.config);
-      final List<LexiaotongArea> areas =
-          await widget.service.fetchAreas(widget.config, school.schoolId);
+      final List<LexiaotongArea> areas = await widget.service.fetchAreas(
+        widget.config,
+        school.schoolId,
+      );
       if (!mounted) return;
       setState(() {
         _areaRoots = areas;
@@ -971,8 +969,10 @@ class _SelectDeviceScreenState extends State<_SelectDeviceScreen> {
       _error = null;
     });
     try {
-      final List<LexiaotongRoom> rooms =
-          await widget.service.fetchRooms(widget.config, floorId);
+      final List<LexiaotongRoom> rooms = await widget.service.fetchRooms(
+        widget.config,
+        floorId,
+      );
       if (!mounted) return;
       setState(() {
         _rooms = rooms;
@@ -1033,14 +1033,14 @@ class _SelectDeviceScreenState extends State<_SelectDeviceScreen> {
       _machines = null;
     });
     try {
-      final List<LexiaotongMachine> machines =
-          await widget.service.fetchMachines(
-        widget.config,
-        schoolId: widget.config.schoolId,
-        investorId: widget.config.investorId,
-        siteId: room.siteId,
-        siteFlag: room.siteFlag,
-      );
+      final List<LexiaotongMachine> machines = await widget.service
+          .fetchMachines(
+            widget.config,
+            schoolId: widget.config.schoolId,
+            investorId: widget.config.investorId,
+            siteId: room.siteId,
+            siteFlag: room.siteFlag,
+          );
       if (!mounted) return;
       setState(() {
         _machines = machines;
@@ -1064,8 +1064,10 @@ class _SelectDeviceScreenState extends State<_SelectDeviceScreen> {
       _error = null;
     });
     try {
-      final String deviceVer =
-          await widget.service.enrichDeviceVer(widget.config, machine);
+      final String deviceVer = await widget.service.enrichDeviceVer(
+        widget.config,
+        machine,
+      );
       final LexiaotongConfig config = widget.config;
       config.machineId = machine.machineId;
       config.machineName = machine.machineName.isNotEmpty
@@ -1147,12 +1149,12 @@ class _SelectDeviceScreenState extends State<_SelectDeviceScreen> {
       final List<LexiaotongRoom> filtered = _roomQuery.isEmpty
           ? _rooms!
           : _rooms!
-              .where(
-                (LexiaotongRoom r) =>
-                    r.name.contains(_roomQuery) ||
-                    r.address.contains(_roomQuery),
-              )
-              .toList();
+                .where(
+                  (LexiaotongRoom r) =>
+                      r.name.contains(_roomQuery) ||
+                      r.address.contains(_roomQuery),
+                )
+                .toList();
       children.add(
         Padding(
           padding: const EdgeInsets.all(16),
@@ -1195,8 +1197,8 @@ class _SelectDeviceScreenState extends State<_SelectDeviceScreen> {
           title: Text(
             _areaStack.isEmpty
                 ? (_school!.schoolName.isEmpty
-                    ? '选择区域/楼栋'
-                    : _school!.schoolName)
+                      ? '选择区域/楼栋'
+                      : _school!.schoolName)
                 : _areaStack.map((LexiaotongArea a) => a.name).join(' / '),
           ),
           subtitle: const Text('逐级选择区域、楼栋、楼层'),

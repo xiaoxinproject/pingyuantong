@@ -318,7 +318,6 @@ class _XxtWorkScreenState extends State<XxtWorkScreen> {
     return Card(
       elevation: 0,
       color: colorScheme.primaryContainer.withValues(alpha: 0.5),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(

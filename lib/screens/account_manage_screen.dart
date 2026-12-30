@@ -149,10 +149,7 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
           const SizedBox(height: 24),
           Card(
             elevation: 0,
-            color: colorScheme.primaryContainer.withValues(alpha: 0.3),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
+            color: colorScheme.primaryContainer.withValues(alpha: 0.55),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Row(
@@ -180,10 +177,7 @@ class _AccountManageScreenState extends State<AccountManageScreen> {
           const SizedBox(height: 16),
           Card(
             elevation: 0,
-            color: colorScheme.tertiaryContainer.withValues(alpha: 0.3),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
+            color: colorScheme.tertiaryContainer.withValues(alpha: 0.55),
             child: ListTile(
               leading: Icon(
                 Icons.people_outline_rounded,
@@ -917,10 +911,7 @@ class _AccountFormSheetState extends State<_AccountFormSheet> {
                 const SizedBox(height: 12),
                 Card(
                   elevation: 0,
-                  color: colorScheme.tertiaryContainer.withValues(alpha: 0.3),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
+                  color: colorScheme.tertiaryContainer.withValues(alpha: 0.55),
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
@@ -1173,9 +1164,6 @@ class _XuexitongFormSheetState extends State<_XuexitongFormSheet> {
               Card(
                 elevation: 0,
                 color: colorScheme.surfaceContainerHighest,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Row(
@@ -1428,9 +1416,6 @@ class _YdxyFormSheetState extends State<_YdxyFormSheet> {
             Card(
               elevation: 0,
               color: colorScheme.surfaceContainerHighest,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Row(

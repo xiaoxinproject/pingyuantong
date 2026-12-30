@@ -176,28 +176,30 @@ class _MainShellState extends State<MainShell> {
     );
     if (!material.isGlass) return bar;
     final liquid = material == AppMaterial.liquidGlass;
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: material.blurSigma,
-          sigmaY: material.blurSigma,
-        ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border(
-              top: BorderSide(
-                color: liquid
-                    ? Color.lerp(
-                        theme.colorScheme.primary,
-                        Colors.white,
-                        theme.brightness == Brightness.dark ? 0.35 : 0.55,
-                      )!.withValues(alpha: 0.75)
-                    : theme.colorScheme.outline.withValues(alpha: 0.35),
-                width: liquid ? 1.2 : 1,
+    return RepaintBoundary(
+      child: ClipRect(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(
+            sigmaX: material.blurSigma,
+            sigmaY: material.blurSigma,
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                  color: liquid
+                      ? Color.lerp(
+                          theme.colorScheme.primary,
+                          Colors.white,
+                          theme.brightness == Brightness.dark ? 0.35 : 0.55,
+                        )!.withValues(alpha: 0.75)
+                      : theme.colorScheme.outline.withValues(alpha: 0.35),
+                  width: liquid ? 1.2 : 1,
+                ),
               ),
             ),
+            child: bar,
           ),
-          child: bar,
         ),
       ),
     );

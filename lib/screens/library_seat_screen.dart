@@ -318,7 +318,6 @@ class _LibraryHomeCardState extends State<LibraryHomeCard> {
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ListTile(
         leading: Icon(Icons.event_seat_outlined, color: colorScheme.primary),
         title: const Text('图书馆选座'),
@@ -1267,7 +1266,6 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen>
     return Card(
       elevation: 0,
       color: colorScheme.primaryContainer.withValues(alpha: 0.5),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -1926,7 +1924,6 @@ class _LibrarySeatMapScreenState extends State<LibrarySeatMapScreen> {
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -2494,9 +2491,6 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
           Card(
             elevation: 0,
             color: colorScheme.surfaceContainerLow,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -2613,7 +2607,6 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -2740,7 +2733,6 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen>
       color: loggedIn
           ? colorScheme.primaryContainer.withValues(alpha: 0.5)
           : colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(

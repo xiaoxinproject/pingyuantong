@@ -510,7 +510,7 @@ class _StudyScreenState extends State<StudyScreen>
     return Card(
       elevation: 0,
       color: hasSignIn
-          ? colorScheme.errorContainer.withValues(alpha: 0.35)
+          ? colorScheme.errorContainer.withValues(alpha: 0.55)
           : colorScheme.surfaceContainerLow,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
@@ -630,7 +630,7 @@ class _StudyScreenState extends State<StudyScreen>
       mainColor = const Color(0xFFFF9800);
     } else if (isUrgent) {
       // 紧急：柔和的红色
-      bgColor = colorScheme.errorContainer.withValues(alpha: 0.4);
+      bgColor = colorScheme.errorContainer.withValues(alpha: 0.55);
       borderColor = colorScheme.error.withValues(alpha: 0.2);
       iconBgColor = colorScheme.error.withValues(alpha: 0.15);
       iconColor = colorScheme.error;
@@ -1171,7 +1171,7 @@ class _StudyScreenState extends State<StudyScreen>
       borderColor = colorScheme.outlineVariant.withValues(alpha: 0.5);
       timeColor = colorScheme.outline;
     } else if (isUrgent) {
-      cardColor = colorScheme.errorContainer.withValues(alpha: 0.4);
+      cardColor = colorScheme.errorContainer.withValues(alpha: 0.55);
       borderColor = colorScheme.error.withValues(alpha: 0.3);
       timeColor = colorScheme.error;
     } else {

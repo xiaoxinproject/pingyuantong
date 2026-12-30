@@ -161,16 +161,19 @@ class _IcarusAppState extends State<IcarusApp> {
     final liquid = material == AppMaterial.liquidGlass;
     Color a(Color c, double frosted, double liquidAlpha) =>
         c.withValues(alpha: liquid ? liquidAlpha : frosted);
+    // 透明度设下限保证文字对比度：磨砂轻透、液态更透但
+    // 不糊字；局部再叠 withValues 的色块也不会跌破可读线。
     return scheme.copyWith(
-      surface: a(scheme.surface, 0.84, 0.60),
-      surfaceContainerLowest: a(scheme.surfaceContainerLowest, 0.68, 0.44),
-      surfaceContainerLow: a(scheme.surfaceContainerLow, 0.74, 0.50),
-      surfaceContainer: a(scheme.surfaceContainer, 0.80, 0.58),
-      surfaceContainerHigh: a(scheme.surfaceContainerHigh, 0.86, 0.66),
-      surfaceContainerHighest: a(scheme.surfaceContainerHighest, 0.90, 0.72),
-      primaryContainer: a(scheme.primaryContainer, 0.82, 0.62),
-      secondaryContainer: a(scheme.secondaryContainer, 0.82, 0.62),
-      tertiaryContainer: a(scheme.tertiaryContainer, 0.82, 0.62),
+      surface: a(scheme.surface, 0.92, 0.82),
+      surfaceContainerLowest: a(scheme.surfaceContainerLowest, 0.86, 0.74),
+      surfaceContainerLow: a(scheme.surfaceContainerLow, 0.88, 0.78),
+      surfaceContainer: a(scheme.surfaceContainer, 0.90, 0.80),
+      surfaceContainerHigh: a(scheme.surfaceContainerHigh, 0.93, 0.85),
+      surfaceContainerHighest: a(scheme.surfaceContainerHighest, 0.95, 0.88),
+      primaryContainer: a(scheme.primaryContainer, 0.90, 0.82),
+      secondaryContainer: a(scheme.secondaryContainer, 0.90, 0.82),
+      tertiaryContainer: a(scheme.tertiaryContainer, 0.90, 0.82),
+      errorContainer: a(scheme.errorContainer, 0.90, 0.82),
     );
   }
 
@@ -273,7 +276,7 @@ class _IcarusAppState extends State<IcarusApp> {
       // 现代化输入框
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        fillColor: colorScheme.surfaceContainerHighest,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
           borderSide: BorderSide.none,
@@ -320,7 +323,7 @@ class _IcarusAppState extends State<IcarusApp> {
       ),
       // 现代化底部弹窗
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: colorScheme.surface,
+        backgroundColor: colorScheme.surfaceContainerHigh,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
@@ -333,7 +336,7 @@ class _IcarusAppState extends State<IcarusApp> {
       // 现代化对话框
       dialogTheme: DialogThemeData(
         elevation: 0,
-        backgroundColor: colorScheme.surface,
+        backgroundColor: colorScheme.surfaceContainerHigh,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(liquid ? 32 : 28),
@@ -342,6 +345,8 @@ class _IcarusAppState extends State<IcarusApp> {
       ),
       // 现代化 Snackbar
       snackBarTheme: SnackBarThemeData(
+        backgroundColor: colorScheme.inverseSurface,
+        contentTextStyle: TextStyle(color: colorScheme.onInverseSurface),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         elevation: 0,
@@ -367,7 +372,42 @@ class _IcarusAppState extends State<IcarusApp> {
       // Chip 样式
       chipTheme: ChipThemeData(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        side: BorderSide.none,
+        side: glassSide,
+        backgroundColor: colorScheme.surfaceContainerLow,
+        selectedColor: colorScheme.primaryContainer,
+        disabledColor: colorScheme.surfaceContainerHighest,
+        labelStyle: TextStyle(color: colorScheme.onSurface),
+        secondaryLabelStyle: TextStyle(color: colorScheme.onPrimaryContainer),
+      ),
+      // 分段控件：选中态用 primaryContainer，玻璃下也一眼可辨。
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? colorScheme.primaryContainer
+                : colorScheme.surfaceContainerLow,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? colorScheme.onPrimaryContainer
+                : colorScheme.onSurface,
+          ),
+          side: WidgetStatePropertyAll(
+            BorderSide(color: colorScheme.outline.withValues(alpha: 0.4)),
+          ),
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? colorScheme.onPrimary
+              : colorScheme.outline,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? colorScheme.primary
+              : colorScheme.surfaceContainerHighest,
+        ),
       ),
     );
   }

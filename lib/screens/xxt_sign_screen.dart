@@ -650,7 +650,7 @@ class _XxtSignScreenState extends State<XxtSignScreen> {
             decoration: BoxDecoration(
               color: allSuccess
                   ? Colors.green.withValues(alpha: 0.1)
-                  : colorScheme.errorContainer.withValues(alpha: 0.3),
+                  : colorScheme.errorContainer.withValues(alpha: 0.55),
               borderRadius: BorderRadius.circular(16),
             ),
             child: Column(
@@ -935,7 +935,7 @@ class _XxtSignScreenState extends State<XxtSignScreen> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: colorScheme.primaryContainer.withValues(alpha: 0.3),
+                  color: colorScheme.primaryContainer.withValues(alpha: 0.55),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Row(
@@ -964,7 +964,7 @@ class _XxtSignScreenState extends State<XxtSignScreen> {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: colorScheme.errorContainer.withValues(alpha: 0.3),
+                    color: colorScheme.errorContainer.withValues(alpha: 0.55),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Row(
@@ -1166,7 +1166,6 @@ class _XxtSignScreenState extends State<XxtSignScreen> {
     return Card(
       elevation: 0,
       color: cardColor,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: InkWell(
         onTap: canTap
             ? () => _navigateToSignOutActivity(signOutInfo, status)
@@ -1323,7 +1322,7 @@ class _XxtSignScreenState extends State<XxtSignScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: colorScheme.primaryContainer.withValues(alpha: 0.3),
+        color: colorScheme.primaryContainer.withValues(alpha: 0.55),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
@@ -1351,7 +1350,7 @@ class _XxtSignScreenState extends State<XxtSignScreen> {
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: colorScheme.tertiaryContainer.withValues(alpha: 0.3),
+            color: colorScheme.tertiaryContainer.withValues(alpha: 0.55),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
@@ -1428,7 +1427,7 @@ class _XxtSignScreenState extends State<XxtSignScreen> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: colorScheme.errorContainer.withValues(alpha: 0.3),
+              color: colorScheme.errorContainer.withValues(alpha: 0.55),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Row(

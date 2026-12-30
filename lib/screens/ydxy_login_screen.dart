@@ -17,6 +17,89 @@ import '../services/account_manager.dart';
 import '../services/ydxy_service.dart';
 import 'account_manage_screen.dart';
 
+/// 打开官方一卡通页面（缴费跳转版入口，供宿舍水电「去缴费」
+/// 复用）：走与学校应用一卡通相同的 CAS 单点登录进 ecardh5
+/// 首页，不猜 ecardFunc 缴费深链参数，缴费在官方页面内完成。
+/// 未配置 I萍院 账号时引导去账号管理配置；会话缺失但已配置
+/// 时先自动登录一次。
+Future<void> openEcardPage(BuildContext context) async {
+  final YdxyService service = YdxyService();
+  final AccountManager accountManager = AccountManager();
+  await accountManager.init();
+  final active = accountManager.activeAccount;
+  final config = active?.ydxy;
+  YdxySession? session = await service.loadSession();
+  if (session != null && config != null && session.userId != config.username) {
+    await service.logout();
+    session = null;
+  }
+  if (session == null && config != null && config.password.isNotEmpty) {
+    final result = await service.login(config.username, config.password);
+    if (result is YdxyLoginSuccess) session = result.session;
+  }
+  if (!context.mounted) return;
+  if (session == null) {
+    final bool? goConfig = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text('需要先配置 I萍院 账号'),
+        content: const Text(
+          '去缴费要经 I萍院 单点登录打开官方一卡通页面，'
+          '请先在账号管理里配置当前账号的 I萍院 登录。',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('去配置'),
+          ),
+        ],
+      ),
+    );
+    if (goConfig == true && context.mounted) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              const AccountManageScreen(openYdxyConfigForActive: true),
+        ),
+      );
+    }
+    return;
+  }
+  final YdxyAppEntry entry = YdxyService.curatedAppEntries(
+    const <YdxyAppEntry>[],
+  ).firstWhere((YdxyAppEntry e) => e.name == '一卡通');
+  final YdxySession activeSession = session;
+  final YdxyOpenTarget? target = service.openTarget(entry, activeSession);
+  if (target == null || !context.mounted) return;
+  await Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      builder: (_) => _YdxyWebScreen(
+        title: '一卡通',
+        entry: entry,
+        url: target.url,
+        kind: target.kind,
+        headers: target.needsAuthHeaders
+            ? service.webAuthHeaders(activeSession)
+            : const <String, String>{},
+        cookieValues: target.needsAuthHeaders
+            ? <String, String>{
+                'accessToken': service.webAuthHeaders(
+                  activeSession,
+                )['access-token']!,
+                'uniqueCode': activeSession.onlyCode,
+              }
+            : const <String, String>{},
+      ),
+    ),
+  );
+}
+
 class YdxyLoginScreen extends StatefulWidget {
   const YdxyLoginScreen({super.key});
 
@@ -231,9 +314,6 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
         Card(
           elevation: 0,
           color: theme.colorScheme.surfaceContainerLow,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -275,7 +355,6 @@ class _YdxyLoginScreenState extends State<YdxyLoginScreen> {
       child: Card(
         elevation: 0,
         color: theme.colorScheme.errorContainer.withValues(alpha: 0.5),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -539,30 +618,6 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
   bool _loading = true;
   String? _loadError;
 
-  /// 一卡通页才有「学校代码探测」（找完美校园 customercode），
-  /// 其他学校应用不加。
-  bool get _isEcard =>
-      widget.title.trim() == '一卡通' || widget.entry?.name.trim() == '一卡通';
-
-  /// 本次打开经过的跳转轨迹（已脱敏：域名+路径+参数名，
-  /// 仅学校标识类参数保留值）。
-  final List<String> _navTrail = <String>[];
-
-  static const Set<String> _allowedParamKeys = <String>{
-    'customercode',
-    'customerid',
-    'customer_id',
-    'schoolcode',
-    'xxdm',
-    'flag',
-  };
-
-  @override
-  void initState() {
-    super.initState();
-    _recordNav(widget.url);
-  }
-
   /// 只展示 URL 的主机+路径，不展示 query（H5 拼参含登录态密文）。
   String get _displayUrl {
     final uri = Uri.tryParse(widget.url);
@@ -571,283 +626,12 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
         '${uri.hasPort ? ':${uri.port}' : ''}${uri.path}';
   }
 
-  String _sanitizeParams(Map<String, List<String>> params) {
-    return params.entries
-        .map((entry) {
-          if (_allowedParamKeys.contains(entry.key.toLowerCase()) &&
-              entry.value.isNotEmpty) {
-            final value = entry.value.first;
-            return '${entry.key}='
-                '${value.length > 80 ? value.substring(0, 80) : value}';
-          }
-          return entry.key;
-        })
-        .join('&');
-  }
-
-  /// URL 脱敏：只留域名+路径+参数名，学校标识类参数
-  /// （customercode/customerId/flag 等）保留值，其余参数值
-  /// 一律不显示（ticket/token/code 等登录票据不外泄）。
-  String _sanitizeUrl(String raw) {
-    final uri = Uri.tryParse(raw);
-    if (uri == null || uri.host.isEmpty) return '（无法解析的地址）';
-    final buffer = StringBuffer(
-      '${uri.scheme}://${uri.host}'
-      '${uri.hasPort ? ':${uri.port}' : ''}${uri.path}',
-    );
-    if (uri.queryParametersAll.isNotEmpty) {
-      buffer.write('?${_sanitizeParams(uri.queryParametersAll)}');
-    }
-    if (uri.fragment.isNotEmpty) {
-      if (uri.fragment.contains('=')) {
-        buffer.write(
-          '#${_sanitizeParams(Uri.splitQueryString(uri.fragment).map((key, value) => MapEntry(key, <String>[value])))}',
-        );
-      } else {
-        buffer.write('#…');
-      }
-    }
-    return buffer.toString();
-  }
-
-  void _recordNav(String? raw) {
-    if (!_isEcard || raw == null || raw.isEmpty) return;
-    final sanitized = _sanitizeUrl(raw);
-    if (_navTrail.isEmpty || _navTrail.last != sanitized) {
-      _navTrail.add(sanitized);
-      if (_navTrail.length > 30) _navTrail.removeAt(0);
-    }
-  }
-
-  /// 文本脱敏：敏感参数赋值一律打码（customercode/schoolCode
-  /// 不受影响，\bcode 匹配不到它们内部的 code）。
-  String _maskSensitive(String text) {
-    return text.replaceAllMapped(
-      RegExp(
-        r'\b(ticket|access[-_]?token|encrycode|castgc|openid|session\w*|auth\w*|sign|token|code)\s*[:=]\s*"?[^\s"&,;]+',
-        caseSensitive: false,
-      ),
-      (match) => '${match.group(1)}=***',
-    );
-  }
-
-  static const String _probeJs = r'''
-(function () {
-  var allowed = /^(customercode|customerid|customer_id|schoolcode|xxdm|flag)$/i;
-  var target = /(customercode|customerId|customer_id|schoolCode|xxdm|flag)/i;
-  var out = { href: location.href, title: document.title || '',
-              matches: [], storage: [], cookies: [], resources: [] };
-  function add(arr, s) {
-    if (s && arr.indexOf(s) < 0 && arr.length < 40) arr.push(s);
-  }
-  function extract(text, src) {
-    if (!text) return;
-    var re = /(customercode|customerId|customer_id|schoolCode|xxdm|flag)["'\s]*[:=]["'\s]*([A-Za-z0-9_\-\.]{1,80})/gi;
-    var m;
-    while ((m = re.exec(text)) !== null) {
-      add(out.matches, src + ' ' + m[1] + '=' + m[2]);
-    }
-  }
-  extract(location.href, 'URL');
-  function scanStorage(store, label) {
-    try {
-      for (var i = 0; i < store.length; i++) {
-        var k = store.key(i);
-        var v = store.getItem(k) || '';
-        if (target.test(k) || target.test(v)) {
-          if (allowed.test(k)) {
-            add(out.storage, label + ' ' + k + '=' + v.slice(0, 80));
-          } else {
-            add(out.storage, label + ' ' + k + '（值已打码，长度' + v.length + '）');
-            extract(v, label + '[' + k + ']');
-          }
-        }
-      }
-    } catch (e) { add(out.storage, label + ' 读取失败'); }
-  }
-  scanStorage(localStorage, 'localStorage');
-  scanStorage(sessionStorage, 'sessionStorage');
-  try {
-    var cs = document.cookie ? document.cookie.split(';') : [];
-    for (var i = 0; i < cs.length; i++) {
-      var p = cs[i].trim();
-      var eq = p.indexOf('=');
-      var name = eq > 0 ? p.slice(0, eq) : p;
-      var val = eq > 0 ? p.slice(eq + 1) : '';
-      if (target.test(name)) {
-        add(out.cookies, allowed.test(name)
-          ? 'cookie ' + name + '=' + val.slice(0, 80)
-          : 'cookie ' + name + '（值已打码）');
-      }
-      extract(p, 'cookie');
-    }
-  } catch (e) {}
-  try {
-    var rs = performance.getEntriesByType('resource');
-    for (var i = 0; i < rs.length; i++) {
-      add(out.resources, rs[i].name);
-      extract(rs[i].name, '资源请求');
-    }
-  } catch (e) {}
-  try { extract(document.documentElement.outerHTML, 'HTML'); } catch (e) {}
-  return JSON.stringify(out);
-})()
-''';
-
-  /// 一卡通学校代码探测：注入 JS 收集页面内与
-  /// customercode/customerId/flag 等学校标识相关的片段，
-  /// 结果严格脱敏后弹窗展示，可复制发回排查。
-  Future<void> _probeSchoolCode() async {
-    final controller = _controller;
-    Map<String, dynamic> data = <String, dynamic>{};
-    String? probeError;
-    if (controller == null) {
-      probeError = 'WebView 尚未就绪';
-    } else {
-      try {
-        final dynamic result = await controller.evaluateJavascript(
-          source: _probeJs,
-        );
-        if (result is String && result.isNotEmpty) {
-          final dynamic decoded = jsonDecode(result);
-          if (decoded is Map) data = Map<String, dynamic>.from(decoded);
-        } else if (result is Map) {
-          data = Map<String, dynamic>.from(result);
-        }
-      } catch (e) {
-        probeError = '页面内探测失败：$e';
-      }
-    }
-    if (!mounted) return;
-
-    List<String> linesOf(String key) {
-      final dynamic value = data[key];
-      if (value is List) {
-        return value.map((e) => _maskSensitive(e.toString())).toList();
-      }
-      return const <String>[];
-    }
-
-    final String href = data['href']?.toString() ?? '';
-    final List<String> matches = linesOf('matches');
-    final List<String> storage = linesOf('storage');
-    final List<String> cookies = linesOf('cookies');
-    // 资源请求只保留脱敏后的域名+路径+参数名，优先展示带
-    // 学校标识参数或完美校园域名的。
-    final List<String> resources = <String>[];
-    final dynamic rawResources = data['resources'];
-    if (rawResources is List) {
-      final List<String> sanitized = rawResources
-          .map((e) => _sanitizeUrl(e.toString()))
-          .toSet()
-          .toList();
-      bool interesting(String s) =>
-          _allowedParamKeys.any(
-            (k) => s.toLowerCase().contains(k),
-          ) ||
-          s.contains('17wanxiao') ||
-          s.contains('wanmei');
-      resources.addAll(sanitized.where(interesting).take(30));
-      if (resources.isEmpty) resources.addAll(sanitized.take(15));
-    }
-
-    final StringBuffer report = StringBuffer()
-      ..writeln('一卡通学校代码探测（已脱敏）')
-      ..writeln(
-        '当前页面：${href.isEmpty ? (_navTrail.isEmpty ? '未知' : _navTrail.last) : _sanitizeUrl(href)}',
-      )
-      ..writeln()
-      ..writeln('跳转轨迹（域名+路径+参数名）：');
-    if (_navTrail.isEmpty) {
-      report.writeln('（无记录）');
-    } else {
-      for (int i = 0; i < _navTrail.length; i++) {
-        report.writeln('${i + 1}. ${_navTrail[i]}');
-      }
-    }
-    report
-      ..writeln()
-      ..writeln('学校标识匹配（customercode/customerId/flag 等）：');
-    if (matches.isEmpty) {
-      report.writeln('未找到');
-    } else {
-      for (final line in matches) {
-        report.writeln('- $line');
-      }
-    }
-    if (storage.isNotEmpty) {
-      report.writeln('\nlocalStorage/sessionStorage 相关项：');
-      for (final line in storage) {
-        report.writeln('- $line');
-      }
-    }
-    if (cookies.isNotEmpty) {
-      report.writeln('\ncookie 相关项：');
-      for (final line in cookies) {
-        report.writeln('- $line');
-      }
-    }
-    if (resources.isNotEmpty) {
-      report.writeln('\n页面资源请求（域名+路径+参数名）：');
-      for (final line in resources) {
-        report.writeln('- $line');
-      }
-    }
-    if (probeError != null) {
-      report.writeln('\n$probeError');
-    }
-    report.writeln(
-      '\n说明：ticket/code/token 等登录票据已打码或只显示参数名，'
-      '可放心截图发回。',
-    );
-    final String text = report.toString().trim();
-
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('学校代码探测'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              text,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: text));
-              if (dialogContext.mounted) {
-                ScaffoldMessenger.of(
-                  dialogContext,
-                ).showSnackBar(const SnackBar(content: Text('已复制探测结果')));
-              }
-            },
-            child: const Text('复制'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
-          if (_isEcard)
-            IconButton(
-              icon: const Icon(Icons.manage_search_outlined),
-              tooltip: '学校代码探测',
-              onPressed: _probeSchoolCode,
-            ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: '刷新',
@@ -917,17 +701,7 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
                       );
                     }
                   },
-                  shouldOverrideUrlLoading: _isEcard
-                      ? (controller, action) async {
-                          _recordNav(action.request.url?.toString());
-                          return NavigationActionPolicy.ALLOW;
-                        }
-                      : null,
-                  onUpdateVisitedHistory: (_, url, _) {
-                    _recordNav(url?.toString());
-                  },
                   onLoadStart: (_, url) {
-                    _recordNav(url?.toString());
                     if (mounted) {
                       setState(() {
                         _loading = true;
@@ -936,7 +710,6 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
                     }
                   },
                   onLoadStop: (_, url) {
-                    _recordNav(url?.toString());
                     if (mounted) setState(() => _loading = false);
                   },
                   onReceivedError: (_, request, error) {
@@ -989,13 +762,6 @@ class _YdxyWebScreenState extends State<_YdxyWebScreen> {
                               },
                               child: const Text('重试'),
                             ),
-                            if (_isEcard) ...[
-                              const SizedBox(height: 8),
-                              OutlinedButton(
-                                onPressed: _probeSchoolCode,
-                                child: const Text('学校代码探测'),
-                              ),
-                            ],
                             if (widget.entry != null) ...[
                               const SizedBox(height: 8),
                               OutlinedButton(

@@ -3,6 +3,7 @@
 library;
 
 import 'lexiaotong_screen.dart';
+import 'wanxiao_water_screen.dart';
 import 'library_seat_screen.dart';
 import 'pdd_pickup_screen.dart';
 import 'package:flutter/material.dart';
@@ -142,8 +143,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   ) {
     return Card(
       elevation: 0,
-      color: colorScheme.primaryContainer.withValues(alpha: 0.4),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      color: colorScheme.primaryContainer.withValues(alpha: 0.55),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
@@ -206,8 +206,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   Widget _buildSimpleHeader(ThemeData theme, ColorScheme colorScheme) {
     return Card(
       elevation: 0,
-      color: colorScheme.primaryContainer.withValues(alpha: 0.4),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      color: colorScheme.primaryContainer.withValues(alpha: 0.55),
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Row(
@@ -258,7 +257,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Column(
         children: [
           _buildCompactInfoRow(
@@ -330,7 +328,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
@@ -451,7 +448,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Column(
         children: [
           _buildSettingItem(
@@ -546,6 +542,25 @@ class _ProfileScreenState extends State<ProfileScreen>
           _buildSettingItem(
             theme,
             colorScheme,
+            Icons.bolt_outlined,
+            '宿舍水电',
+            '账号/学校代码/低电量阈值',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const WanxiaoWaterSettingsScreen(),
+              ),
+            ),
+          ),
+          Divider(
+            height: 1,
+            indent: 16,
+            endIndent: 16,
+            color: colorScheme.outline.withValues(alpha: 0.1),
+          ),
+          _buildSettingItem(
+            theme,
+            colorScheme,
             Icons.event_seat_outlined,
             '图书馆选座',
             '我去图书馆登录配置',
@@ -595,7 +610,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Column(
         children: [
           _buildSettingItem(
@@ -703,8 +717,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   Widget _buildLoginJwxtCard(ThemeData theme, ColorScheme colorScheme) {
     return Card(
       elevation: 0,
-      color: colorScheme.primaryContainer.withValues(alpha: 0.4),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      color: colorScheme.primaryContainer.withValues(alpha: 0.55),
       child: InkWell(
         onTap: _showLoginJwxtDialog,
         borderRadius: BorderRadius.circular(16),
@@ -1968,9 +1981,6 @@ class _ProfileScreenState extends State<ProfileScreen>
               Card(
                 elevation: 0,
                 color: colorScheme.surfaceContainerLow,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
                 child: SwitchListTile(
                   title: const Text('课程提醒'),
                   subtitle: const Text('上课前发送通知提醒'),
@@ -2020,9 +2030,6 @@ class _ProfileScreenState extends State<ProfileScreen>
               Card(
                 elevation: 0,
                 color: colorScheme.surfaceContainerLow,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
                 child: SwitchListTile(
                   title: const Text('作业提醒'),
                   subtitle: const Text('作业截止前发送通知提醒'),
@@ -2062,9 +2069,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                 Card(
                   elevation: 0,
                   color: colorScheme.surfaceContainerLow,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(

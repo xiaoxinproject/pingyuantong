@@ -189,7 +189,6 @@ class _GradesScreenState extends State<GradesScreen>
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: Padding(
         padding: const EdgeInsets.all(48),
         child: Column(
@@ -217,7 +216,6 @@ class _GradesScreenState extends State<GradesScreen>
     return Card(
       elevation: 0,
       color: colorScheme.errorContainer.withValues(alpha: 0.5),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Column(
@@ -260,9 +258,6 @@ class _GradesScreenState extends State<GradesScreen>
         return Card(
           elevation: 0,
           color: colorScheme.surfaceContainerLow,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
           child: Padding(
             padding: const EdgeInsets.all(32),
             child: Column(
@@ -364,8 +359,7 @@ class _GradesScreenState extends State<GradesScreen>
 
     return Card(
       elevation: 0,
-      color: colorScheme.primaryContainer.withValues(alpha: 0.3),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      color: colorScheme.primaryContainer.withValues(alpha: 0.55),
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -533,7 +527,6 @@ class _GradesScreenState extends State<GradesScreen>
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
         onTap: () => _showGradeDetail(grade),

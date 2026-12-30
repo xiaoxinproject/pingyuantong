@@ -114,7 +114,7 @@ class _PddPickupScreenState extends State<PddPickupScreen> {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            color: theme.colorScheme.primaryContainer.withValues(alpha: 0.4),
+            color: theme.colorScheme.primaryContainer.withValues(alpha: 0.55),
             child: Text(
               '官方网页登录后显示身份码与待取包裹；网页登录可能与拼多多 App 互挤，'
               '建议用小号登录并绑定收件手机号。',

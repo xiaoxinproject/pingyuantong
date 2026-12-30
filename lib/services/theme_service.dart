@@ -42,8 +42,8 @@ extension AppMaterialX on AppMaterial {
   /// 背景模糊强度（导航栏等关键表面）。
   double get blurSigma => switch (this) {
     AppMaterial.normal => 0,
-    AppMaterial.frosted => 16,
-    AppMaterial.liquidGlass => 28,
+    AppMaterial.frosted => 12,
+    AppMaterial.liquidGlass => 18,
   };
 
   /// 卡片圆角。
@@ -215,10 +215,11 @@ class AppMaterialBackground extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final dark = scheme.brightness == Brightness.dark;
     final liquid = material == AppMaterial.liquidGlass;
-    // 液态玻璃光斑更浓、更亮，与磨砂拉开差距。
-    final a1 = liquid ? (dark ? 0.55 : 0.50) : (dark ? 0.38 : 0.34);
-    final a2 = liquid ? (dark ? 0.45 : 0.42) : (dark ? 0.30 : 0.26);
-    final a3 = liquid ? (dark ? 0.38 : 0.34) : (dark ? 0.24 : 0.20);
+    // 光斑只做环境氛围，不能压过内容：液态比磨砂浓一档，
+    // 但整体压低，避免半透明卡片上文字对比度被吃掉。
+    final a1 = liquid ? (dark ? 0.34 : 0.30) : (dark ? 0.24 : 0.20);
+    final a2 = liquid ? (dark ? 0.27 : 0.24) : (dark ? 0.19 : 0.16);
+    final a3 = liquid ? (dark ? 0.21 : 0.18) : (dark ? 0.15 : 0.12);
 
     Widget blob(Color color, double alpha, double size) {
       return Container(
@@ -239,50 +240,62 @@ class AppMaterialBackground extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                scheme.surface,
-                Color.alphaBlend(
-                  scheme.primary.withValues(alpha: dark ? 0.10 : 0.07),
-                  scheme.surface,
+        // 背景光斑单独成层，滚动时不跟着内容重绘。
+        RepaintBoundary(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      scheme.surface,
+                      Color.alphaBlend(
+                        scheme.primary.withValues(alpha: dark ? 0.10 : 0.07),
+                        scheme.surface,
+                      ),
+                      scheme.surface,
+                    ],
+                  ),
                 ),
-                scheme.surface,
-              ],
-            ),
-          ),
-        ),
-        Positioned(
-          top: -140,
-          right: -100,
-          child: blob(scheme.primary, a1, 420),
-        ),
-        Positioned(top: 240, left: -160, child: blob(scheme.tertiary, a2, 460)),
-        Positioned(
-          bottom: -160,
-          right: -60,
-          child: blob(scheme.secondary, a3, 440),
-        ),
-        if (liquid)
-          // 液态玻璃的镜面高光：一道斜向的柔和亮带。
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                stops: const [0.0, 0.35, 0.55, 1.0],
-                colors: [
-                  Colors.white.withValues(alpha: dark ? 0.05 : 0.16),
-                  Colors.white.withValues(alpha: 0),
-                  Colors.white.withValues(alpha: dark ? 0.03 : 0.08),
-                  Colors.white.withValues(alpha: 0),
-                ],
               ),
-            ),
+              Positioned(
+                top: -140,
+                right: -100,
+                child: blob(scheme.primary, a1, 420),
+              ),
+              Positioned(
+                top: 240,
+                left: -160,
+                child: blob(scheme.tertiary, a2, 460),
+              ),
+              Positioned(
+                bottom: -160,
+                right: -60,
+                child: blob(scheme.secondary, a3, 440),
+              ),
+              if (liquid)
+                // 液态玻璃的镜面高光：一道斜向的柔和亮带。
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      stops: const [0.0, 0.35, 0.55, 1.0],
+                      colors: [
+                        Colors.white.withValues(alpha: dark ? 0.05 : 0.16),
+                        Colors.white.withValues(alpha: 0),
+                        Colors.white.withValues(alpha: dark ? 0.03 : 0.08),
+                        Colors.white.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ),
+        ),
         child,
       ],
     );

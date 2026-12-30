@@ -130,8 +130,8 @@ class NotificationService {
   /// 冷启动时若由通知点开，返回其 payload。
   Future<String?> launchPayload() async {
     if (!_isInitialized) await initialize();
-    final NotificationAppLaunchDetails? details =
-        await _notifications.getNotificationAppLaunchDetails();
+    final NotificationAppLaunchDetails? details = await _notifications
+        .getNotificationAppLaunchDetails();
     if (details?.didNotificationLaunchApp ?? false) {
       return details?.notificationResponse?.payload;
     }
@@ -756,6 +756,45 @@ class NotificationService {
     debugPrint('已发送紧急活动通知: $activityName');
   }
 
+  /// 宿舍水电低电量提醒（刷新发现剩余电量低于阈值时调用，
+  /// 去重由调用方按房间+日期控制）。
+  Future<void> showLowElectricityNotification({
+    required String roomName,
+    required String oddText,
+    required double threshold,
+  }) async {
+    if (!_isInitialized) await initialize();
+    final hasPermission = await checkPermission();
+    if (!hasPermission) return;
+    const androidDetails = AndroidNotificationDetails(
+      'water_electricity',
+      '宿舍水电',
+      channelDescription: '宿舍水电低电量提醒',
+      importance: Importance.high,
+      priority: Priority.high,
+      playSound: true,
+      enableVibration: true,
+      icon: '@mipmap/ic_launcher',
+    );
+    const darwinDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+    const details = NotificationDetails(
+      android: androidDetails,
+      iOS: darwinDetails,
+    );
+    await _notifications.show(
+      880002,
+      '宿舍电量不足',
+      '$roomName 剩余电量 $oddText 度，已低于提醒阈值 '
+          '${threshold.toStringAsFixed(threshold.truncateToDouble() == threshold ? 0 : 1)} 度，请及时充值',
+      details,
+      payload: 'low_electricity',
+    );
+  }
+
   /// 立即显示通知（用于测试）
   Future<void> showTestNotification() async {
     if (!_isInitialized) await initialize();
@@ -806,15 +845,11 @@ class NotificationService {
 
   /// 安排图书馆（我去图书馆）登录过期前 10 分钟提醒。
   /// expiresAt 为空或已过期时取消已有提醒。
-  Future<void> scheduleLibraryCookieExpiryReminder(
-    DateTime? expiresAt,
-  ) async {
+  Future<void> scheduleLibraryCookieExpiryReminder(DateTime? expiresAt) async {
     if (!_isInitialized) await initialize();
     await _notifications.cancel(libraryCookieExpiryNotificationId);
     if (expiresAt == null) return;
-    final DateTime remindAt = expiresAt.subtract(
-      const Duration(minutes: 10),
-    );
+    final DateTime remindAt = expiresAt.subtract(const Duration(minutes: 10));
     if (!remindAt.isAfter(DateTime.now())) return;
     _initializeTimezone();
     const AndroidNotificationDetails androidDetails =

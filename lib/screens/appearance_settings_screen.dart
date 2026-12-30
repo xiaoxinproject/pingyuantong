@@ -176,13 +176,13 @@ class AppearanceSettingsScreen extends StatelessWidget {
     final (alpha, sigma, borderColor, borderWidth) = switch (material) {
       AppMaterial.normal => (1.0, 0.0, Colors.transparent, 0.0),
       AppMaterial.frosted => (
-        dark ? 0.62 : 0.66,
+        dark ? 0.86 : 0.88,
         10.0,
         scheme.outline.withValues(alpha: 0.35),
         1.0,
       ),
       AppMaterial.liquidGlass => (
-        dark ? 0.38 : 0.42,
+        dark ? 0.72 : 0.76,
         18.0,
         Colors.white.withValues(alpha: dark ? 0.45 : 0.8),
         1.2,
