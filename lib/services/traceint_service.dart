@@ -13,6 +13,8 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'traceint_web_executor.dart';
+
 /// TraceInt 接口异常，message 为服务器原样提示。
 class TraceIntException implements Exception {
   final String message;
@@ -47,9 +49,9 @@ class TraceIntException implements Exception {
   static String riskBlockedMessage(String raw) {
     final RegExpMatch? id = RegExp(r'【(\d+)】').firstMatch(raw);
     return '服务器风控拦截了这次请求${id != null ? '（编号 ${id.group(1)}）' : ''}。'
-        '请先停几分钟不要反复点；建议在设置里重新扫码登录图书馆'
-        '（新版会保存完整会话 Cookie），再预约。'
-        '如持续拦截，请携带编号联系图书馆管理员核查。';
+        '请先停几分钟不要反复点，可点「官方页」在官方预约页手动操作；'
+        '如持续拦截，可能是账号/IP 被标记需冷却，'
+        '请携带编号联系图书馆管理员核查。';
   }
 
   /// 由服务器原样文案构造，自动识别风控拦截并换友好提示。
@@ -59,7 +61,8 @@ class TraceIntException implements Exception {
     }
     return TraceIntException(
       msg,
-      needsCaptcha: msg.contains('验证码') || msg.toLowerCase().contains('captcha'),
+      needsCaptcha:
+          msg.contains('验证码') || msg.toLowerCase().contains('captcha'),
     );
   }
 
@@ -774,6 +777,50 @@ class TraceIntService {
     return json;
   }
 
+  /// 写操作改走 WebView 页面环境执行（原生请求真机仍被风控
+  /// 拦截，见 traceint_web_executor.dart）。响应解析与错误判定
+  /// 与原生一致；执行后读回 WebView Cookie 刷新会话。
+  Future<Map<String, dynamic>> _graphqlWrite(
+    String cookie,
+    String body, {
+    void Function(String newCookie)? onCookieUpdated,
+  }) async {
+    final ({int status, String text}) response;
+    try {
+      response = await TraceIntWebExecutor.instance.postGraphql(cookie, body);
+    } on TraceIntWebException catch (e) {
+      throw TraceIntException(e.message);
+    }
+    final String? refreshed = await readTraceIntCookies();
+    if (refreshed != null && refreshed != cookie) {
+      onCookieUpdated?.call(refreshed);
+    }
+    final int status = response.status;
+    if (status == 401 || status == 403) {
+      throw TraceIntException(
+        '登录已失效（HTTP $status），请重新扫码登录',
+        authDenied: true,
+        code: status,
+      );
+    }
+    final String text = response.text;
+    try {
+      return Map<String, dynamic>.from(jsonDecode(text) as Map);
+    } catch (_) {
+      if (TraceIntException.isRiskBlockedText(text)) {
+        throw TraceIntException(
+          TraceIntException.riskBlockedMessage(text),
+          riskBlocked: true,
+          code: status,
+        );
+      }
+      throw TraceIntException(
+        '服务器返回无法解析（HTTP $status）：'
+        '${text.length > 200 ? text.substring(0, 200) : text}',
+      );
+    }
+  }
+
   String _replaceCookieValue(String cookie, String name, String value) {
     final List<String> parts = cookie
         .split(';')
@@ -1063,7 +1110,7 @@ class TraceIntService {
         'captcha': captcha,
       },
     );
-    final Map<String, dynamic> json = await _graphql(
+    final Map<String, dynamic> json = await _graphqlWrite(
       cookie,
       body,
       onCookieUpdated: onCookieUpdated,
@@ -1090,7 +1137,7 @@ class TraceIntService {
       throw const TraceIntException('未获取到取消令牌，可能当前没有预约');
     }
     final String body = _cancelBody.replaceAll('ReplaceMe', sToken);
-    final Map<String, dynamic> json = await _graphql(
+    final Map<String, dynamic> json = await _graphqlWrite(
       cookie,
       body,
       onCookieUpdated: onCookieUpdated,
@@ -1163,7 +1210,7 @@ class TraceIntService {
     String cookie, {
     void Function(String newCookie)? onCookieUpdated,
   }) async {
-    final Map<String, dynamic> json = await _graphql(
+    final Map<String, dynamic> json = await _graphqlWrite(
       cookie,
       _opBody(
         'captcha',
@@ -1194,7 +1241,7 @@ class TraceIntService {
     String cookie, {
     void Function(String newCookie)? onCookieUpdated,
   }) async {
-    final Map<String, dynamic> json = await _graphql(
+    final Map<String, dynamic> json = await _graphqlWrite(
       cookie,
       _opBody(
         'reserveHold',
@@ -1216,7 +1263,7 @@ class TraceIntService {
     String cookie, {
     void Function(String newCookie)? onCookieUpdated,
   }) async {
-    final Map<String, dynamic> json = await _graphql(
+    final Map<String, dynamic> json = await _graphqlWrite(
       cookie,
       _opBody(
         'reserveHoldCancle',
@@ -1242,7 +1289,7 @@ class TraceIntService {
     String captchaCode = '',
     void Function(String newCookie)? onCookieUpdated,
   }) async {
-    final Map<String, dynamic> json = await _graphql(
+    final Map<String, dynamic> json = await _graphqlWrite(
       cookie,
       _opBody(
         'reserveRelease',
@@ -1321,7 +1368,7 @@ class TraceIntService {
   }) async {
     Object? firstError;
     try {
-      final Map<String, dynamic> json = await _graphql(
+      final Map<String, dynamic> json = await _graphqlWrite(
         cookie,
         _opBody(
           'blueSign',
@@ -1342,7 +1389,7 @@ class TraceIntService {
     }
     // App 通道：带 pass 再试一次。
     try {
-      final Map<String, dynamic> json = await _graphql(
+      final Map<String, dynamic> json = await _graphqlWrite(
         cookie,
         _opBody(
           'blueSignByApp',
@@ -1370,7 +1417,7 @@ class TraceIntService {
     String qrData, {
     void Function(String newCookie)? onCookieUpdated,
   }) async {
-    final Map<String, dynamic> json = await _graphql(
+    final Map<String, dynamic> json = await _graphqlWrite(
       cookie,
       _opBody(
         'offlineScan',
@@ -1397,7 +1444,7 @@ class TraceIntService {
     List<TraceIntOftenSeat> seats, {
     void Function(String newCookie)? onCookieUpdated,
   }) async {
-    final Map<String, dynamic> json = await _graphql(
+    final Map<String, dynamic> json = await _graphqlWrite(
       cookie,
       _opBody(
         'setOftenSeat',
@@ -1550,7 +1597,6 @@ class TraceIntService {
 
   static const String _queryIndexBody =
       '{"operationName":"index","query":"query index(\$pos: String!, \$param: [hash]) {\\n userAuth {\\n oftenseat {\\n list {\\n id\\n info\\n lib_id\\n seat_key\\n status\\n }\\n }\\n message {\\n new(from: \\"system\\") {\\n has\\n from_user\\n title\\n num\\n }\\n indexMsg {\\n message_id\\n title\\n content\\n isread\\n isused\\n from_user\\n create_time\\n }\\n }\\n reserve {\\n reserve {\\n token\\n status\\n user_id\\n user_nick\\n sch_name\\n lib_id\\n lib_name\\n lib_floor\\n seat_key\\n seat_name\\n date\\n exp_date\\n exp_date_str\\n validate_date\\n hold_date\\n diff\\n diff_str\\n mark_source\\n isRecordUser\\n isChooseSeat\\n isRecord\\n mistakeNum\\n openTime\\n threshold\\n daynum\\n mistakeNum\\n closeTime\\n timerange\\n forbidQrValid\\n renewTimeNext\\n forbidRenewTime\\n forbidWechatCancle\\n }\\n getSToken\\n }\\n currentUser {\\n user_id\\n user_nick\\n user_mobile\\n user_sex\\n user_sch_id\\n user_sch\\n user_last_login\\n user_avatar(size: MIDDLE)\\n user_adate\\n user_student_no\\n user_student_name\\n area_name\\n user_deny {\\n deny_deadline\\n }\\n sch {\\n sch_id\\n sch_name\\n activityUrl\\n isShowCommon\\n isBusy\\n }\\n }\\n }\\n ad(pos: \$pos, param: \$param) {\\n name\\n pic\\n url\\n }\\n}","variables":{"pos":"App-首页"}}';
-
 
   static const String _cancelBody =
       '{"operationName":"reserveCancle","query":"mutation reserveCancle(\$sToken: String!) {\\n userAuth {\\n reserve {\\n reserveCancle(sToken: \$sToken) {\\n timerange\\n img\\n hours\\n mins\\n per\\n }\\n }\\n }\\n}","variables":{"sToken":"ReplaceMe"}}';

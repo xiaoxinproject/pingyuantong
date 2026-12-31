@@ -24,6 +24,7 @@ import 'package:share_plus/share_plus.dart';
 import '../services/library_keep_alive.dart';
 import '../services/notification_service.dart';
 import '../services/traceint_service.dart';
+import '../services/traceint_web_executor.dart';
 
 String _formatDateTime(DateTime time) {
   String two(int v) => v.toString().padLeft(2, '0');
@@ -556,11 +557,13 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen>
   void _showError(Object error) {
     if (!mounted) return;
     final bool authDenied = error is TraceIntException && error.authDenied;
+    final bool riskBlocked = error is TraceIntException && error.riskBlocked;
+    final LibrarySession? session = _session;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(error.toString()),
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 6),
+        duration: const Duration(seconds: 8),
         action: authDenied
             ? SnackBarAction(
                 label: '重新登录',
@@ -573,6 +576,19 @@ class _LibrarySeatScreenState extends State<LibrarySeatScreen>
                     ),
                   );
                   if (mounted) _load();
+                },
+              )
+            : (riskBlocked && session != null)
+            ? SnackBarAction(
+                label: '官方页',
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (BuildContext context) =>
+                          TraceIntOfficialPage(cookie: session.cookie),
+                    ),
+                  );
                 },
               )
             : null,
@@ -1631,11 +1647,26 @@ class _LibrarySeatMapScreenState extends State<LibrarySeatMapScreen> {
       await _load();
     } catch (e) {
       if (!mounted) return;
+      final bool riskBlocked = e is TraceIntException && e.riskBlocked;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e.toString()),
           behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 6),
+          duration: const Duration(seconds: 8),
+          action: riskBlocked
+              ? SnackBarAction(
+                  label: '官方页',
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (BuildContext context) =>
+                            TraceIntOfficialPage(cookie: _session.cookie),
+                      ),
+                    );
+                  },
+                )
+              : null,
         ),
       );
     } finally {

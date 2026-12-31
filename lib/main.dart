@@ -5,12 +5,16 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'services/services.dart';
 import 'services/library_keep_alive.dart';
+import 'services/traceint_web_executor.dart';
 import 'screens/screens.dart';
 import 'screens/wanxiao_water_screen.dart' show openWanxiaoApp;
 import 'models/account.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // 图书馆写操作 WebView 执行器取 Overlay 用。
+  TraceIntWebExecutor.navigatorKey = IcarusApp.navigatorKey;
 
   // 初始化版本信息
   await UpdateService.initVersionInfo();
